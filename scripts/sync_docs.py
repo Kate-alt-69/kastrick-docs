@@ -13,6 +13,7 @@ sync_docs.py — Per-build static documentation fetcher, structurer & link rewri
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -1046,6 +1047,68 @@ def index_local_content(project: dict[str, Any]) -> list[dict[str, Any]]:
 	return pages
 
 
+
+
+def write_offline_bundle(manifest: dict[str, Any], registry_revision: str) -> tuple[int, int]:
+	"""Emit a gzip-compressed documentation + /share archive for opt-in Offline Mode."""
+	offline_dir = REPO_ROOT / "public" / "offline"
+	offline_dir.mkdir(parents=True, exist_ok=True)
+	bundle_file = offline_dir / "kastrick-docs-bundle.json.gz"
+
+	share_registry = None
+	reg_file = REPO_ROOT / "public" / "share" / f"registry.{registry_revision}.json"
+	if reg_file.exists():
+		share_registry = json.loads(reg_file.read_text(encoding="utf-8"))
+
+	routes: list[str] = [
+		"/",
+		"/share",
+		"/images/kastrick-logo.png",
+		"/share/registry.json",
+		f"/share/registry.{registry_revision}.json",
+	]
+	pages_bundle: list[dict[str, Any]] = []
+
+	for project in manifest.get("projects", []):
+		pid = str(project.get("id", "")).strip()
+		if not pid:
+			continue
+		routes.append(f"/{pid}")
+		if project.get("pages"):
+			routes.append(f"/docs-search-index/{pid}.json")
+		for page in project.get("pages", []):
+			slug = str(page.get("slug", "")).strip()
+			if not slug:
+				continue
+			routes.append(f"/{pid}/{slug}")
+			local_file = page.get("localFile")
+			markdown = ""
+			if local_file:
+				abs_path = REPO_ROOT / local_file
+				if abs_path.exists():
+					markdown = abs_path.read_text(encoding="utf-8")
+			pages_bundle.append({
+				"projectId": pid,
+				"slug": slug,
+				"title": page.get("title", slug),
+				"markdown": markdown,
+			})
+
+	payload = {
+		"version": 1,
+		"syncedAt": manifest.get("generatedAt", ""),
+		"generatedAt": manifest.get("generatedAt", ""),
+		"registryRevision": registry_revision,
+		"shareRegistry": share_registry,
+		"routes": list(dict.fromkeys(routes)),
+		"pages": pages_bundle,
+	}
+	raw_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+	compressed_bytes = gzip.compress(raw_bytes, compresslevel=9)
+	bundle_file.write_bytes(compressed_bytes)
+	return len(pages_bundle), len(compressed_bytes)
+
+
 def main() -> int:
 	parser = argparse.ArgumentParser(
 		description="Fetch live per-build static Markdown docs structured by repo hierarchy."
@@ -1100,6 +1163,9 @@ def main() -> int:
 
 	redirect_count = write_migration_manifest(manifest["projects"], manifest["generatedAt"])
 	print(f"[sync_docs] Wrote documentation migration manifest with {redirect_count} exact redirects to {MIGRATION_MANIFEST_FILE.relative_to(REPO_ROOT)}.")
+
+	offline_pages, offline_bytes = write_offline_bundle(manifest, registry_revision)
+	print(f"[sync_docs] Wrote compressed offline archive ({offline_pages} pages, {offline_bytes / 1024:.1f} KB gzip) to public/offline/kastrick-docs-bundle.json.gz.")
 	return 0
 
 

@@ -12,6 +12,7 @@ import {
 } from "@/lib/shareCode";
 import { decodeShareState, ENGINE_SCROLL_PRESETS } from "@/lib/shareState";
 import type { ShareRegistry, ShareRegistryDocument } from "@/lib/content";
+import { readOfflineShareRegistry } from "@/lib/offlineStorage";
 
 interface ShareTargetPage {
 	slug: string;
@@ -164,13 +165,25 @@ export default function ShareResolver({ projects, registryRevision }: ShareResol
 						// Fall back to the registry revision embedded by the static build.
 					}
 
-					const response = await fetch("/share/registry." + encodeURIComponent(selectedRevision) + ".json", {
-						cache: "force-cache",
-					});
-					if (!response.ok) throw new Error("The shared registry snapshot is unavailable.");
-					const registryPayload: unknown = await response.json();
-					if (!isShareRegistry(registryPayload, selectedRevision)) {
-						throw new Error("The shared registry snapshot does not match the selected revision.");
+					let registryPayload: ShareRegistry | null = null;
+					try {
+						const response = await fetch("/share/registry." + encodeURIComponent(selectedRevision) + ".json", {
+							cache: "force-cache",
+						});
+						if (response.ok) {
+							const parsed: unknown = await response.json();
+							if (isShareRegistry(parsed, selectedRevision)) {
+								registryPayload = parsed;
+							}
+						}
+					} catch {
+						// Network unavailable: fall back to the local compressed Offline Mode archive.
+					}
+					if (!registryPayload) {
+						registryPayload = await readOfflineShareRegistry();
+					}
+					if (!registryPayload) {
+						throw new Error("The shared registry snapshot is unavailable offline and online.");
 					}
 					const document = registryPayload.documentsById[decoded.where];
 					if (document) {

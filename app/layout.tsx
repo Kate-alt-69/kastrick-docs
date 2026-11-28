@@ -6,6 +6,7 @@ import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { siteMetadata } from "@/data/site";
 import NavigationProgress from "@/components/NavigationProgress";
+import StorageConsentProvider from "@/components/StorageConsentProvider";
 import "./docs.css";
 
 export const metadata: Metadata = {
@@ -17,6 +18,10 @@ export const metadata: Metadata = {
 	authors: siteMetadata.authors,
 	creator: siteMetadata.creator,
 	publisher: siteMetadata.publisher,
+	icons: {
+		icon: "/images/kastrick-logo.png",
+		apple: "/images/kastrick-logo.png",
+	},
 };
 
 export const viewport: Viewport = {
@@ -34,10 +39,12 @@ export default function RootLayout({
 	return (
 		<html lang="en" suppressHydrationWarning>
 			<body suppressHydrationWarning>
-				<React.Suspense fallback={null}>
-					<NavigationProgress />
-				</React.Suspense>
-				{children}
+				<StorageConsentProvider>
+					<React.Suspense fallback={null}>
+						<NavigationProgress />
+					</React.Suspense>
+					{children}
+				</StorageConsentProvider>
 				<Analytics />
 				<SpeedInsights />
 			</body>

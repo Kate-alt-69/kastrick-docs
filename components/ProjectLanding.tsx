@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
+import KastrickBrand from "@/components/KastrickBrand";
 import type { DocPageMeta, DocGeneration, ProjectRecord } from "@/lib/content";
 
 interface ProjectLandingProps {
@@ -127,14 +128,10 @@ export default function ProjectLanding({ project }: ProjectLandingProps) {
 
 	return (
 		<div className="kd-project-root kd-classic-project-root" data-project={project.id} style={accentStyle}>
-			<header className="kd-topbar kd-project-topbar kd-classic-project-topbar">
+			<header className="kd-topbar kd-project-topbar kd-classic-project-topbar kd-acrylic-header">
 				<div className="kd-topbar-left">
-					<Link href="/" className="kd-brand" title="Kastrick Documentation">K8D</Link>
-					<nav className="kd-project-crumbs" aria-label="Breadcrumb">
-						<Link href="/">Documentation</Link>
-						<span aria-hidden="true">/</span>
-						<span aria-current="page">{project.name}</span>
-					</nav>
+					<KastrickBrand size="header" projectName={project.name} showCompactOnMobile />
+
 				</div>
 				<div className="kd-topbar-right">
 					<a href={project.repoUrl} target="_blank" rel="noopener noreferrer" className="kd-repo-link">

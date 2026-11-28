@@ -13,6 +13,9 @@ import { track as trackEvent } from "@vercel/analytics";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import GitHubMarkdown from "@/components/GitHubMarkdown";
+import KastrickBrand from "@/components/KastrickBrand";
+import { useStorageConsent } from "@/components/StorageConsentProvider";
 import type { DocPageMeta, DocTrack, DocsManifest, ProjectRecord } from "@/lib/content";
 import { CANONICAL_DOCS_ORIGIN, normalizeShareAnchor, SHARE_LINK_ORIGIN } from "@/lib/shareCode";
 import { encodeShareState, ENGINE_SCROLL_DEFAULTS } from "@/lib/shareState";
@@ -249,6 +252,7 @@ export default function DocsShell({
 	rawMarkdown,
 }: DocsShellProps) {
 	const router = useRouter();
+	const { requireConsent, openSettings, offlineEnabled } = useStorageConsent();
 	const activeGeneration = page?.generation ?? project.generations?.[0]?.id ?? null;
 	const activeGenerationRecord = project.generations?.find((generation) => generation.id === activeGeneration);
 	const [projectsOpen, setProjectsOpen] = useState(false);
@@ -309,6 +313,17 @@ export default function DocsShell({
 	};
 
 	const toggleSearchPin = () => {
+		if (!searchPinned) {
+			requireConsent("Pinned Search", () => {
+				setSearchPinned(true);
+				try {
+					sessionStorage.setItem("kastrick-docs-search-pinned", "1");
+					sessionStorage.setItem("kastrick-docs-search-query", query);
+					sessionStorage.setItem("kastrick-docs-search-scope", searchScope);
+				} catch {}
+			});
+			return;
+		}
 		const next = !searchPinned;
 		setSearchPinned(next);
 		try {
@@ -901,7 +916,8 @@ export default function DocsShell({
 		}
 	};
 	const togglePin = (anchor: string, title: string) => {
-		const slug = page?.slug ?? "overview";
+		requireConsent("Pinned Pages", () => {
+			const slug = page?.slug ?? "overview";
 		const key = `${project.id}:${track}:${slug}:${anchor}`;
 		const exists = bookmarks.some((b) => b.key === key);
 		if (exists) {
@@ -914,10 +930,13 @@ export default function DocsShell({
 			]);
 			notify(`Pinned "${title}"`);
 		}
+
+		});
 	};
 
 	const saveSelectionToNotebook = () => {
 		if (!selectionBar.text) return;
+		requireConsent("Notebook", () => {
 		const next: NotebookItem[] = [
 			{
 				id: `nb-${Date.now()}`,
@@ -936,6 +955,8 @@ export default function DocsShell({
 		persistNotebook(next);
 		setSelectionBar((prev) => ({ ...prev, visible: false }));
 		notify("Saved highlight to Notebook");
+
+		});
 	};
 
 	const updateNotebookNote = (id: string, note: string) => {
@@ -1008,108 +1029,11 @@ export default function DocsShell({
 
 	return (
 		<div className="kd-root">
-			<header className="kd-topbar kd-doc-header">
-				<div className="kd-topbar-left" ref={dropdownRef}>
-					<Link href="/" className="kd-brand kd-doc-brand" title="Kastrick Documentation">
-						<span className="kd-doc-brand-full">
-							<span className="kd-doc-brand-name">Kastrick</span>
-							<span className="kd-doc-brand-subtitle">(Docs)</span>
-						</span>
-						<span className="kd-doc-brand-compact" aria-hidden="true">K8D</span>
-					</Link>
+			<header className="kd-topbar kd-doc-header kd-acrylic-header">
+				<div className="kd-topbar-left">
+					<KastrickBrand size="header" projectName={project.name} showCompactOnMobile />
 
-					{/* Interactive Path Hierarchy: / <project> / <slug> */}
-					<nav className="kd-path-bar" aria-label="Documentation path">
-						<div className="kd-dropdown">
-							<button
-								type="button"
-								className="kd-slash-btn"
-								title="Switch project"
-								onClick={() => {
-									setPagesOpen(false);
-									setProjectsOpen((o) => !o);
-								}}
-							>
-								/
-							</button>
-							<Link href={`/${project.id}`} className="kd-path-seg">
-								{project.id}
-							</Link>
-							{projectsOpen && (
-								<div className="kd-dropdown-menu">
-									{manifest.projects.map((proj) => (
-										<Link
-											key={proj.id}
-											href={`/${proj.id}`}
-											className={`kd-dropdown-item ${proj.id === project.id ? "active" : ""}`}
-											onClick={() => setProjectsOpen(false)}
-										>
-											<div className="kd-dropdown-item-head">
-												<span>/{proj.id} · {proj.name}</span>
-												{!proj.established && <span className="kd-badge-notest">NOT_EST</span>}
-											</div>
-											<small>{proj.description}</small>
-										</Link>
-									))}
-								</div>
-							)}
-						</div>
 
-						{page && (
-							<div className="kd-dropdown">
-								<button
-									type="button"
-									className="kd-slash-btn"
-									title={`Browse /${project.id} pages`}
-									onClick={() => {
-										setProjectsOpen(false);
-										setPagesOpen((o) => !o);
-									}}
-								>
-									/
-								</button>
-								<button
-									type="button"
-									className="kd-path-seg kd-path-seg-active"
-									onClick={() => {
-										setProjectsOpen(false);
-										setPagesOpen((o) => !o);
-									}}
-								>
-									{page.slug} ▾
-								</button>
-								{pagesOpen && (
-									<div className="kd-dropdown-menu kd-pages-menu">
-										<Link
-											href={`/${project.id}`}
-											className="kd-dropdown-item"
-											onClick={() => setPagesOpen(false)}
-										>
-											<div className="kd-dropdown-item-head">
-												<span>/{project.id}</span>
-												<span className="kd-badge-notest">INDEX</span>
-											</div>
-											<small>Project landing &amp; full page list</small>
-										</Link>
-										{project.pages.map((item) => (
-											<Link
-												key={item.slug}
-												href={`/${project.id}/${item.slug}`}
-												className={`kd-dropdown-item ${item.slug === page.slug ? "active" : ""}`}
-												onClick={() => setPagesOpen(false)}
-											>
-												<div className="kd-dropdown-item-head">
-													<span>/{project.id}/{item.slug}</span>
-													<span className="kd-badge-notest">{[item.generationLabel, item.track.toUpperCase()].filter(Boolean).join(" · ")}</span>
-												</div>
-												<small>{item.title}</small>
-											</Link>
-										))}
-									</div>
-								)}
-							</div>
-						)}
-					</nav>
 				</div>
 				<div className="kd-search-center" ref={searchPanelRef}>
 					<div className="kd-search-field">
@@ -1196,11 +1120,13 @@ export default function DocsShell({
 				</div>
 
 				<div className="kd-topbar-right">
-					<button type="button" className="kd-btn-secondary" onClick={() => setBookmarksOpen(true)}>
-						Pinned ({bookmarks.length})
-					</button>
-					<button type="button" className="kd-btn-secondary" onClick={() => setNotebookOpen(true)}>
-						Notebook ({notebook.length})
+					<button
+						type="button"
+						className="kd-btn-secondary"
+						onClick={openSettings}
+						title="Manage Cookies, Storage, and Opt-In Offline Mode"
+					>
+						{offlineEnabled ? "Offline · On" : "Cookies"}
 					</button>
 					<a href={project.repoUrl} target="_blank" rel="noopener noreferrer" className="kd-repo-link">
 						GitHub
@@ -1307,7 +1233,99 @@ export default function DocsShell({
 				</aside>
 
 				<main className="kd-main">
-					<div className="kd-page-actions">
+					<div className="kd-page-actions kd-page-actions-split" ref={dropdownRef}>
+					{/* Interactive Path Hierarchy: / <project> / <slug> */}
+					<nav className="kd-path-bar" aria-label="Documentation path">
+						<div className="kd-dropdown">
+							<button
+								type="button"
+								className="kd-slash-btn"
+								title="Switch project"
+								onClick={() => {
+									setPagesOpen(false);
+									setProjectsOpen((o) => !o);
+								}}
+							>
+								/
+							</button>
+							<Link href={`/${project.id}`} className="kd-path-seg">
+								{project.id}
+							</Link>
+							{projectsOpen && (
+								<div className="kd-dropdown-menu">
+									{manifest.projects.map((proj) => (
+										<Link
+											key={proj.id}
+											href={`/${proj.id}`}
+											className={`kd-dropdown-item ${proj.id === project.id ? "active" : ""}`}
+											onClick={() => setProjectsOpen(false)}
+										>
+											<div className="kd-dropdown-item-head">
+												<span>/{proj.id} · {proj.name}</span>
+												{!proj.established && <span className="kd-badge-notest">NOT_EST</span>}
+											</div>
+											<small>{proj.description}</small>
+										</Link>
+									))}
+								</div>
+							)}
+						</div>
+
+						{page && (
+							<div className="kd-dropdown">
+								<button
+									type="button"
+									className="kd-slash-btn"
+									title={`Browse /${project.id} pages`}
+									onClick={() => {
+										setProjectsOpen(false);
+										setPagesOpen((o) => !o);
+									}}
+								>
+									/
+								</button>
+								<button
+									type="button"
+									className="kd-path-seg kd-path-seg-active"
+									onClick={() => {
+										setProjectsOpen(false);
+										setPagesOpen((o) => !o);
+									}}
+								>
+									{page.slug} ▾
+								</button>
+								{pagesOpen && (
+									<div className="kd-dropdown-menu kd-pages-menu">
+										<Link
+											href={`/${project.id}`}
+											className="kd-dropdown-item"
+											onClick={() => setPagesOpen(false)}
+										>
+											<div className="kd-dropdown-item-head">
+												<span>/{project.id}</span>
+												<span className="kd-badge-notest">INDEX</span>
+											</div>
+											<small>Project landing &amp; full page list</small>
+										</Link>
+										{project.pages.map((item) => (
+											<Link
+												key={item.slug}
+												href={`/${project.id}/${item.slug}`}
+												className={`kd-dropdown-item ${item.slug === page.slug ? "active" : ""}`}
+												onClick={() => setPagesOpen(false)}
+											>
+												<div className="kd-dropdown-item-head">
+													<span>/{project.id}/{item.slug}</span>
+													<span className="kd-badge-notest">{[item.generationLabel, item.track.toUpperCase()].filter(Boolean).join(" · ")}</span>
+												</div>
+												<small>{item.title}</small>
+											</Link>
+										))}
+									</div>
+								)}
+							</div>
+						)}
+					</nav>
 						<button
 							type="button"
 							className="kd-btn-secondary"
@@ -1330,11 +1348,18 @@ export default function DocsShell({
 							<p>{project.description}</p>
 						</section>
 					) : (
-						<article
-							ref={articleRef}
-							className="kd-article"
-							dangerouslySetInnerHTML={{ __html: htmlContent }}
-						/>
+						<article ref={articleRef} className="kd-article">
+							{rawMarkdown.trim() ? (
+								<GitHubMarkdown
+									markdown={rawMarkdown}
+									repo={project.repo}
+									branch={page?.sourceBranch ?? activeGenerationRecord?.branch ?? project.branch}
+									sourcePath={page?.sourcePath}
+								/>
+							) : (
+								<div dangerouslySetInnerHTML={{ __html: htmlContent }} />
+							)}
+						</article>
 					)}
 
 
@@ -1379,6 +1404,22 @@ export default function DocsShell({
 									>
 										Share
 									</button>
+									<div className="kd-toc-tools" aria-label="Reading tools">
+										<button
+											type="button"
+											className="kd-btn-secondary"
+											onClick={() => requireConsent("Pinned Pages", () => setBookmarksOpen(true))}
+										>
+											Pinned ({bookmarks.length})
+										</button>
+										<button
+											type="button"
+											className="kd-btn-secondary"
+											onClick={() => requireConsent("Notebook", () => setNotebookOpen(true))}
+										>
+											Notebook ({notebook.length})
+										</button>
+									</div>
 								</section>
 
 								<nav className="kd-toc-outline" aria-label="Page sections">
@@ -1416,10 +1457,7 @@ export default function DocsShell({
 			<footer className="kd-doc-site-footer">
 				<div className="kd-doc-footer-inner">
 					<div className="kd-doc-footer-brand">
-						<Link href="/" className="kd-doc-footer-wordmark">
-							<span>Kastrick</span>
-							<small>(Docs)</small>
-						</Link>
+						<KastrickBrand size="footer" />
 						<p>Project documentation, references, and practical guides.</p>
 					</div>
 					<div className="kd-doc-footer-links">

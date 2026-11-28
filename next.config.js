@@ -24,11 +24,15 @@ if (!fs.existsSync(turbopackStub)) {
 	fs.writeFileSync(turbopackStub, "export default {};\n");
 }
 
+// Opt-in static export mode when KASTRICK_STATIC_EXPORT=1 is set.
+// Defaulting to standard Next.js production output (.next) ensures `npx next build`
+// followed by `npx next start` works cleanly without missing BUILD_ID errors in dist/.
+const isStaticExport = process.env.KASTRICK_STATIC_EXPORT === "1";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
 	reactStrictMode: true,
-	output: "export",
-	distDir: "dist",
+	...(isStaticExport ? { output: "export", distDir: "dist" } : {}),
 	images: {
 		unoptimized: true,
 	},

@@ -5,6 +5,7 @@
 import React from "react";
 import { createComponent, createEngineComponentRegistry } from "@/engine";
 import DocsShell from "@/components/DocsShell";
+import GitHubMarkdown from "@/components/GitHubMarkdown";
 import LandingHero, { type LandingSiteData } from "@/components/LandingHero";
 import ProjectLanding from "@/components/ProjectLanding";
 import type { DocPageMeta, DocTrack, DocsManifest, ProjectRecord } from "@/lib/content";
@@ -24,6 +25,14 @@ interface LandingNodeProps {
 
 interface ProjectLandingNodeProps {
 	projectJson: string;
+}
+
+interface GitHubMarkdownNodeProps {
+	markdown: string;
+	repo?: string;
+	branch?: string;
+	sourcePath?: string;
+	className?: string;
 }
 
 /** Adapter bridging serializable NES schema props into DocsShell. */
@@ -61,6 +70,25 @@ function KastrickLandingAdapter({ landingDataJson }: LandingNodeProps) {
 function KastrickProjectLandingAdapter({ projectJson }: ProjectLandingNodeProps) {
 	const project = JSON.parse(projectJson) as ProjectRecord;
 	return <ProjectLanding project={project} />;
+}
+
+/** Adapter for the reusable GitHub-Flavored Markdown custom component. */
+function KastrickGitHubMarkdownAdapter({
+	markdown,
+	repo,
+	branch,
+	sourcePath,
+	className,
+}: GitHubMarkdownNodeProps) {
+	return (
+		<GitHubMarkdown
+			markdown={markdown}
+			repo={repo}
+			branch={branch}
+			sourcePath={sourcePath}
+			className={className}
+		/>
+	);
 }
 
 /** Official Next.js Engine Gen 3 custom component for static repository docs. */
@@ -101,11 +129,27 @@ export const KastrickProjectLandingComponent = createComponent({
 	strictProps: false,
 });
 
+/** Official Next.js Engine Gen 3 custom component for GitHub-Flavored Markdown with images & alerts. */
+export const KastrickGitHubMarkdownComponent = createComponent({
+	mode: "custom",
+	id: "kastrick-github-markdown",
+	component: KastrickGitHubMarkdownAdapter as unknown as React.ComponentType<Record<string, unknown>>,
+	props: {
+		markdown: { type: "string", required: true },
+		repo: { type: "string", required: false },
+		branch: { type: "string", required: false },
+		sourcePath: { type: "string", required: false },
+		className: { type: "string", required: false },
+	},
+	strictProps: false,
+});
+
 /** Build a scoped EngineComponentRegistry containing Kastrick Docs custom nodes. */
 export function getDocsRegistry() {
 	const registry = createEngineComponentRegistry();
 	registry.registerComponent("kastrick-doc-shell", KastrickDocShellComponent);
 	registry.registerComponent("kastrick-landing", KastrickLandingComponent);
 	registry.registerComponent("kastrick-project-landing", KastrickProjectLandingComponent);
+	registry.registerComponent("kastrick-github-markdown", KastrickGitHubMarkdownComponent);
 	return registry;
 }
