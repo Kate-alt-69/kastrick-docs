@@ -3,7 +3,7 @@
 //   - Top Projects dropdown (RBE, Next.js Engine, PackageX, PackX, PackageX SDKs, Kastrick's Utility)
 //   - Docs / Guides dual tracks & Ctrl/Cmd+K instant search
 //   - Right-side reading context, section outline, and /share/<code> short-link sharing
-//   - EngineScroll #-es?move=<target>&offset=-84&duration=550 share URL resolution
+//   - Encoded EngineScroll targets with measured sticky-header alignment
 //   - In-app Pinning/Bookmarks + Android-style floating text-selection pill (Copy | Pin | Notebook)
 //   - Verbatim CC BY-ND 4.0 .md download & GitHub Issue edit links
 
@@ -13,8 +13,19 @@ import { track as trackEvent } from "@vercel/analytics";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { EngineScroll } from "@/engine";
+import GitHubMarkdown from "@/components/GitHubMarkdown";
+import { KastrickWordmark, ProjectNameText } from "@/components/BrandText";
+import KastrickBrand from "@/components/KastrickBrand";
+import type { NotepadTab } from "@/components/NotepadDock";
+import ReadingScrollRail from "@/components/ReadingScrollRail";
+import { useStorageConsent } from "@/components/StorageConsentProvider";
+
+// Load the mini Notepad++ Pin & Notebook dock strictly on demand.
+const LazyNotepadDock = React.lazy(() => import("@/components/NotepadDock"));
 import type { DocPageMeta, DocTrack, DocsManifest, ProjectRecord } from "@/lib/content";
-import { encodeShareCode, SHARE_HEADING_ANCHOR_BASE, SHARE_LINK_ORIGIN } from "@/lib/shareCode";
+import { CANONICAL_DOCS_ORIGIN, normalizeShareAnchor, SHARE_LINK_ORIGIN } from "@/lib/shareCode";
+import { encodeShareState, ENGINE_SCROLL_DEFAULTS } from "@/lib/shareState";
 
 interface DocsShellProps {
 	manifest: DocsManifest;
@@ -114,6 +125,7 @@ function notebookSourceHref(item: NotebookItem): string {
 	return "/" + item.projectId + "/" + item.slug + anchor;
 }
 
+
 function formatNotebookDate(timestamp?: number): string {
 	if (!timestamp || !Number.isFinite(timestamp)) return "Saved previously";
 	return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(timestamp));
@@ -123,53 +135,119 @@ const ES_PROTOCOL = "#-es?";
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Parse and execute an EngineScroll #-es share URL against the live DOM. */
+function getStickyHeaderClearance(): number {
+	const candidates = Array.from(
+		document.querySelectorAll<HTMLElement>("header, [role='banner'], [data-sticky-header='true']"),
+	);
+	let bottom = 0;
+	for (const element of candidates) {
+		const position = window.getComputedStyle(element).position;
+		if (position !== "sticky" && position !== "fixed") continue;
+		const rect = element.getBoundingClientRect();
+		if (rect.top <= 1 && rect.bottom > 0 && rect.height > 0) {
+			bottom = Math.max(bottom, rect.bottom);
+		}
+	}
+	return bottom > 0 ? Math.ceil(bottom + 12) : 0;
+}
+
+function scrollWindowTo(targetTop: number, duration: number): void {
+	const destination = Math.max(0, targetTop);
+	if (duration <= 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+		window.scrollTo({ top: destination, behavior: "auto" });
+		return;
+	}
+	const startTop = window.scrollY;
+	const distance = destination - startTop;
+	const startTime = performance.now();
+	const step = (now: number) => {
+		const progress = Math.min(1, (now - startTime) / duration);
+		const eased = 1 - Math.pow(1 - progress, 3);
+		window.scrollTo({ top: startTop + distance * eased, behavior: "auto" });
+		if (progress < 1) window.requestAnimationFrame(step);
+	};
+	window.requestAnimationFrame(step);
+}
+
+/** Execute EngineScroll targets with measured sticky-header geometry and encoded motion presets. */
 function executeEngineScrollHash(rawHash?: string): string | null {
-	if (typeof window === "undefined") {
-		return null;
-	}
+	if (typeof window === "undefined") return null;
 	const hash = rawHash ?? window.location.hash;
-	if (!hash.startsWith(ES_PROTOCOL)) {
-		return null;
-	}
+	if (!hash.startsWith(ES_PROTOCOL)) return null;
+
 	const params = new URLSearchParams(hash.slice(ES_PROTOCOL.length));
 	const move = params.get("move");
-	if (!move) {
-		return null;
-	}
+	if (!move) return null;
+
+	const requestedDuration = Number(params.get("duration") ?? "550");
+	const duration = [0, 250, 550, 900].includes(requestedDuration) ? requestedDuration : 550;
+	const alignment = params.get("align");
 	const offset = Number(params.get("offset") ?? "-84");
 	const safeOffset = Number.isFinite(offset) ? offset : -84;
+	const highlight = params.get("highlight") !== "0";
 	const targetId = move.startsWith("#") ? move.slice(1) : move;
 
 	if (targetId === "top") {
-		window.scrollTo({ top: Math.max(0, safeOffset), behavior: "smooth" });
+		scrollWindowTo(0, duration);
 		return "top";
 	}
 	if (targetId === "bottom") {
-		window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
+		const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+		scrollWindowTo(maxScroll, duration);
 		return "bottom";
 	}
-	const numeric = Number(targetId);
-	if (!Number.isNaN(numeric) && targetId.trim() !== "") {
-		window.scrollTo({ top: Math.max(0, numeric + safeOffset), behavior: "smooth" });
-		return targetId;
+	if (targetId === "percent") {
+		const percent = Number(params.get("percent") ?? "0");
+		if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+		const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+		scrollWindowTo(maxScroll * (percent / 100), duration);
+		return "percent:" + percent;
 	}
 
-	const el = document.getElementById(decodeURIComponent(targetId));
-	if (!el) {
+	const element = document.getElementById(targetId);
+	if (!element) {
+		const fallbackPercent = params.get("percent");
+		if (fallbackPercent !== null) {
+			const percent = Number(fallbackPercent);
+			if (Number.isFinite(percent) && percent >= 0 && percent <= 100) {
+				const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+				scrollWindowTo(maxScroll * (percent / 100), duration);
+				return "percent:" + percent;
+			}
+		}
 		return null;
 	}
-	const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY + safeOffset);
-	window.scrollTo({ top, behavior: "smooth" });
-	// Clear any previous highlight so multiple headings never stay highlighted or stack.
-	document.querySelectorAll(".kd-share-highlight").forEach((node) => {
-		node.classList.remove("kd-share-highlight");
-	});
-	void el.offsetWidth;
-	el.classList.add("kd-share-highlight");
-	clearTimeout(highlightTimer);
-	highlightTimer = setTimeout(() => {
-		el.classList.remove("kd-share-highlight");
-	}, 2200);
+
+	const documentTop = element.getBoundingClientRect().top + window.scrollY;
+	let targetTop = documentTop;
+	switch (alignment) {
+		case "clear":
+			targetTop -= getStickyHeaderClearance();
+			break;
+		case "tight":
+			targetTop -= 8;
+			break;
+		case "center":
+			targetTop -= Math.max(0, (window.innerHeight - element.getBoundingClientRect().height) / 2);
+			break;
+		case "flush":
+			break;
+		default:
+			targetTop += safeOffset;
+	}
+	scrollWindowTo(targetTop, duration);
+
+	if (highlight) {
+		document.querySelectorAll(".kd-share-highlight").forEach((node) => {
+			node.classList.remove("kd-share-highlight");
+		});
+		void element.offsetWidth;
+		element.classList.add("kd-share-highlight");
+		clearTimeout(highlightTimer);
+		highlightTimer = setTimeout(() => {
+			element.classList.remove("kd-share-highlight");
+		}, 2200);
+	}
 	return targetId;
 }
 
@@ -182,6 +260,7 @@ export default function DocsShell({
 	rawMarkdown,
 }: DocsShellProps) {
 	const router = useRouter();
+	const { hasConsent, requireConsent, openSettings, offlineEnabled } = useStorageConsent();
 	const activeGeneration = page?.generation ?? project.generations?.[0]?.id ?? null;
 	const activeGenerationRecord = project.generations?.find((generation) => generation.id === activeGeneration);
 	const [projectsOpen, setProjectsOpen] = useState(false);
@@ -196,8 +275,10 @@ export default function DocsShell({
 	const [selectedSearchIndex, setSelectedSearchIndex] = useState(0);
 	const [searchLoadNonce, setSearchLoadNonce] = useState(0);
 	const [highlightTerm, setHighlightTerm] = useState("");
-	const [bookmarksOpen, setBookmarksOpen] = useState(false);
-	const [notebookOpen, setNotebookOpen] = useState(false);
+	const [notepadOpen, setNotepadOpen] = useState(false);
+	const [notepadTab, setNotepadTab] = useState<NotepadTab>("pins");
+	const [bottomLocked, setBottomLocked] = useState(false);
+	const [footerUnlockRemaining, setFooterUnlockRemaining] = useState(2);
 	const [mobileNavOpen, setMobileNavOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const [toast, setToast] = useState<string | null>(null);
@@ -207,8 +288,6 @@ export default function DocsShell({
 	const [lastAnchor, setLastAnchor] = useState("top");
 	const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
 	const [notebook, setNotebook] = useState<NotebookItem[]>([]);
-	const [notebookQuery, setNotebookQuery] = useState("");
-	const [notebookScope, setNotebookScope] = useState<"all" | "project">("all");
 	const [selectionBar, setSelectionBar] = useState<{
 		visible: boolean;
 		left: number;
@@ -220,6 +299,8 @@ export default function DocsShell({
 	const dropdownRef = useRef<HTMLDivElement | null>(null);
 	const mobileNavRef = useRef<HTMLElement | null>(null);
 	const articleRef = useRef<HTMLElement | null>(null);
+	const footerUnlockCountRef = useRef(0);
+	const lastBottomWheelAtRef = useRef(0);
 	const searchInputRef = useRef<HTMLInputElement | null>(null);
 	const searchPanelRef = useRef<HTMLDivElement | null>(null);
 	const openSearchResultRef = useRef<(result: DocsSearchResult) => void>(() => {});
@@ -242,6 +323,17 @@ export default function DocsShell({
 	};
 
 	const toggleSearchPin = () => {
+		if (!searchPinned) {
+			requireConsent("Pinned Search", () => {
+				setSearchPinned(true);
+				try {
+					sessionStorage.setItem("kastrick-docs-search-pinned", "1");
+					sessionStorage.setItem("kastrick-docs-search-query", query);
+					sessionStorage.setItem("kastrick-docs-search-scope", searchScope);
+				} catch {}
+			});
+			return;
+		}
 		const next = !searchPinned;
 		setSearchPinned(next);
 		try {
@@ -377,8 +469,9 @@ export default function DocsShell({
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [mobileNavOpen]);
 
-	// Load persisted pins and notebook markings from localStorage.
+	// Load persisted pins and notebook entries once storage consent is active.
 	useEffect(() => {
+		if (!hasConsent) return;
 		try {
 			const rawPins = localStorage.getItem("kastrick-docs-pins");
 			if (rawPins) setBookmarks(JSON.parse(rawPins));
@@ -390,7 +483,7 @@ export default function DocsShell({
 		} catch {
 			// Ignore storage failures in restricted contexts.
 		}
-	}, []);
+	}, [hasConsent]);
 
 	const persistBookmarks = (next: BookmarkItem[]) => {
 		setBookmarks(next);
@@ -406,6 +499,13 @@ export default function DocsShell({
 		} catch {}
 	};
 
+	const openNotepad = (tab: NotepadTab) => {
+		requireConsent(tab === "pins" ? "Pinned Pages" : "Notebook", () => {
+			setNotepadTab(tab);
+			setNotepadOpen(true);
+		});
+	};
+
 	// Close Projects dropdown on outside click.
 	useEffect(() => {
 		const onOutside = (e: MouseEvent) => {
@@ -419,22 +519,60 @@ export default function DocsShell({
 		return () => document.removeEventListener("mousedown", onOutside);
 	}, []);
 
-	// Track the current article section and scroll depth for precise short-share links.
+	// Track true 0%–100% document reading progress via EngineScroll, active heading,
+	// and the 2x-scroll document-bottom latch that holds before revealing the footer.
 	useEffect(() => {
+		EngineScroll.initialize();
+		footerUnlockCountRef.current = 0;
+		setBottomLocked(false);
+		setFooterUnlockRemaining(2);
+
+		const getDocEndY = () => {
+			const article = articleRef.current;
+			if (!article) return 0;
+			const articleTop = article.getBoundingClientRect().top + window.scrollY;
+			return Math.max(0, Math.round(articleTop + article.scrollHeight - window.innerHeight));
+		};
+
 		const onScroll = () => {
 			const doc = document.documentElement;
 			const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight);
+			const scrollY = window.scrollY;
+
 			setScrollPct(maxScroll > 0
-				? Math.max(0, Math.min(100, Math.round((window.scrollY / maxScroll) * 100)))
+				? Math.max(0, Math.min(100, Math.round((scrollY / maxScroll) * 100)))
 				: 0);
 
 			const article = articleRef.current;
 			if (article) {
-				const articleTop = article.getBoundingClientRect().top + window.scrollY;
-				const articleHeight = Math.max(1, article.scrollHeight);
-				const consumed = ((window.scrollY + window.innerHeight - articleTop) / articleHeight) * 100;
-				const nextProgress = Math.max(0, Math.min(100, Math.round(consumed)));
+				const docEndY = getDocEndY();
+				const hasFooterBelow = maxScroll > docEndY + 24;
+
+				// True 0% at top of page (scrollY = 0) and 100% at the bottom of the document.
+				const nextProgress = docEndY <= 2
+					? 0
+					: Math.max(0, Math.min(100, Math.round((scrollY / docEndY) * 100)));
 				setArticleProgress((current) => current === nextProgress ? current : nextProgress);
+
+				// Hold scroll at the end of the document until the user deliberately scrolls down 2x.
+				if (hasFooterBelow && docEndY > 24) {
+					if (scrollY < docEndY - 32) {
+						if (footerUnlockCountRef.current !== 0) {
+							footerUnlockCountRef.current = 0;
+							setFooterUnlockRemaining(2);
+						}
+						setBottomLocked(false);
+					} else if (footerUnlockCountRef.current < 2 && scrollY > docEndY) {
+						window.scrollTo({ top: docEndY, behavior: "auto" });
+						setBottomLocked(true);
+					} else if (footerUnlockCountRef.current < 2 && scrollY >= docEndY - 4) {
+						setBottomLocked(true);
+					} else {
+						setBottomLocked(false);
+					}
+				} else {
+					setBottomLocked(false);
+				}
 			}
 
 			const headings = article?.querySelectorAll<HTMLElement>("h2[id], h3[id]");
@@ -465,15 +603,53 @@ export default function DocsShell({
 			}
 		};
 
+		const onWheel = (event: WheelEvent) => {
+			if (event.deltaY <= 0) return;
+			const article = articleRef.current;
+			if (!article) return;
+
+			const docEndY = getDocEndY();
+			const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+			if (docEndY <= 24 || maxScroll <= docEndY + 24) return;
+			if (footerUnlockCountRef.current >= 2) return;
+
+			// Trigger latch when the user is at (or about to cross) the bottom of the document.
+			if (window.scrollY >= docEndY - 6 || window.scrollY + event.deltaY > docEndY) {
+				event.preventDefault();
+				if (window.scrollY < docEndY) {
+					window.scrollTo({ top: docEndY, behavior: "auto" });
+				}
+				setBottomLocked(true);
+
+				const now = performance.now();
+				if (now - lastBottomWheelAtRef.current >= 260) {
+					lastBottomWheelAtRef.current = now;
+					const nextCount = footerUnlockCountRef.current + 1;
+					footerUnlockCountRef.current = nextCount;
+					const remaining = Math.max(0, 2 - nextCount);
+					setFooterUnlockRemaining(remaining);
+
+					if (nextCount >= 2) {
+						setBottomLocked(false);
+						EngineScroll.move("bottom", { duration: 420, easing: "easeOutCubic" });
+					}
+				}
+			}
+		};
+
 		onScroll();
+		const unsubscribeScroll = EngineScroll.subscribe(onScroll);
 		window.addEventListener("scroll", onScroll, { passive: true });
+		window.addEventListener("wheel", onWheel, { passive: false });
 		window.addEventListener("resize", onScroll);
 		const observer = typeof ResizeObserver !== "undefined"
 			? new ResizeObserver(onScroll)
 			: null;
 		if (observer && articleRef.current) observer.observe(articleRef.current);
 		return () => {
+			unsubscribeScroll();
 			window.removeEventListener("scroll", onScroll);
+			window.removeEventListener("wheel", onWheel);
 			window.removeEventListener("resize", onScroll);
 			observer?.disconnect();
 		};
@@ -580,8 +756,7 @@ export default function DocsShell({
 					sessionStorage.removeItem("kastrick-docs-search-scope");
 				} catch {}
 				setProjectsOpen(false);
-				setBookmarksOpen(false);
-				setNotebookOpen(false);
+				setNotepadOpen(false);
 				setMobileNavOpen(false);
 				setSelectionBar((prev) => ({ ...prev, visible: false }));
 			}
@@ -701,21 +876,6 @@ export default function DocsShell({
 	}, [rawMarkdown]);
 
 
-	const filteredNotebook = useMemo(() => {
-		const search = notebookQuery.trim().toLowerCase();
-		return notebook.filter((item) => {
-			if (notebookScope === "project" && item.projectId !== project.id) return false;
-			if (!search) return true;
-			return [
-				item.quote,
-				item.note,
-				item.projectName,
-				item.pageTitle,
-				item.slug,
-			].some((value) => value.toLowerCase().includes(search));
-		});
-	}, [notebook, notebookQuery, notebookScope, project.id]);
-
 	const searchResults = useMemo(() => {
 		const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 		if (!tokens.length) return [];
@@ -771,43 +931,41 @@ export default function DocsShell({
 	}, [searchOpen, searchResults, selectedSearchIndex]);
 
 
-	// Create a compact /share/<code> link for the current page, reading anchor, and scroll depth.
+	// New share links are self-contained: stable document identity + target + EngineScroll settings.
 	const handleShareCurrentPage = async () => {
-		const projectIdx = manifest.projects.findIndex((item) => item.id === project.id);
-		const pageIdx = trackPages.findIndex((item) => item.slug === page?.slug);
-		if (projectIdx < 0 || projectIdx > 15 || trackPages.length === 0 || pageIdx > 511) {
-			notify("This page cannot be shared with a short link");
+		if (!page?.slug || !page.share?.where) {
+			notify("This page has no generated share identity yet");
 			return;
 		}
 
-		const generationIdx = activeGeneration
-			? Math.max(0, project.generations?.findIndex((item) => item.id === activeGeneration) ?? 0)
-			: 0;
-		const lineMatch = lastAnchor.match(/^L(\d+)$/);
-		const headingIdx = page?.toc.findIndex((item) => item.id === lastAnchor) ?? -1;
-		const parsedLine = lineMatch ? Number(lineMatch[1]) : 0;
-		const lineIdx = parsedLine > 0
-			? Math.min(parsedLine, SHARE_HEADING_ANCHOR_BASE - 1)
-			: headingIdx >= 0
-				? SHARE_HEADING_ANCHOR_BASE + headingIdx
-				: 0;
-		const code = encodeShareCode({
-			projectIdx,
-			trackIdx: track === "guides" ? 1 : 0,
-			generationIdx,
-			pageIdx: Math.max(0, pageIdx),
-			lineIdx,
-			levelPct: scrollPct,
-		});
-		const shareUrl = `${SHARE_LINK_ORIGIN}/share/${code}`;
+		const targetAnchor = normalizeShareAnchor(lastAnchor, page.toc ?? []);
+		const isSemanticHeading = (page.toc ?? []).some((item) => item.id === lastAnchor);
+		const anchorId = isSemanticHeading ? page.share.anchors?.[targetAnchor] : undefined;
+		const target = anchorId !== undefined
+			? { mode: "anchor" as const, anchorId, scrollPercent: scrollPct }
+			: lastAnchor === "bottom"
+				? { mode: "bottom" as const }
+				: lastAnchor === "top"
+					? { mode: "top" as const }
+					: { mode: "percent" as const, scrollPercent: scrollPct };
+		const code = encodeShareState(page.share.where, target, ENGINE_SCROLL_DEFAULTS);
+		const canonicalHost = new URL(CANONICAL_DOCS_ORIGIN).hostname;
+		const publicShareHost = new URL(SHARE_LINK_ORIGIN).hostname;
+		const isProductionDocsHost = window.location.hostname === canonicalHost;
+		const isPublicShareHost = window.location.hostname === publicShareHost;
+		const shareOrigin = isProductionDocsHost || isPublicShareHost
+			? SHARE_LINK_ORIGIN
+			: window.location.origin;
+		const shareUrl = shareOrigin + "/share/" + code;
 		const recordShare = () => {
 			try {
 				trackEvent("doc_share_create", {
 					code,
+					format: "state-v1",
 					project: project.id,
 					track,
 					generation: activeGeneration ?? "unversioned",
-					slug: page?.slug ?? "overview",
+					slug: page.slug,
 					levelPct: scrollPct,
 				});
 			} catch {
@@ -817,9 +975,9 @@ export default function DocsShell({
 
 		if (typeof navigator.share === "function") {
 			try {
-				await navigator.share({ title: page?.title ?? project.name, url: shareUrl });
+				await navigator.share({ title: page.title ?? project.name, url: shareUrl });
 				recordShare();
-				notify(`Shared /share/${code}`);
+				notify("Shared /share/" + code);
 				return;
 			} catch (error) {
 				if (error instanceof DOMException && error.name === "AbortError") return;
@@ -830,13 +988,14 @@ export default function DocsShell({
 			if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
 			await navigator.clipboard.writeText(shareUrl);
 			recordShare();
-			notify(`Copied /share/${code} (Level ${scrollPct}%)`);
+			notify("Copied /share/" + code + " (Level " + scrollPct + "%)");
 		} catch {
 			notify("Could not copy this share link in the current browser");
 		}
 	};
 	const togglePin = (anchor: string, title: string) => {
-		const slug = page?.slug ?? "overview";
+		requireConsent("Pinned Pages", () => {
+			const slug = page?.slug ?? "overview";
 		const key = `${project.id}:${track}:${slug}:${anchor}`;
 		const exists = bookmarks.some((b) => b.key === key);
 		if (exists) {
@@ -849,10 +1008,13 @@ export default function DocsShell({
 			]);
 			notify(`Pinned "${title}"`);
 		}
+
+		});
 	};
 
 	const saveSelectionToNotebook = () => {
 		if (!selectionBar.text) return;
+		requireConsent("Notebook", () => {
 		const next: NotebookItem[] = [
 			{
 				id: `nb-${Date.now()}`,
@@ -871,6 +1033,8 @@ export default function DocsShell({
 		persistNotebook(next);
 		setSelectionBar((prev) => ({ ...prev, visible: false }));
 		notify("Saved highlight to Notebook");
+
+		});
 	};
 
 	const updateNotebookNote = (id: string, note: string) => {
@@ -943,108 +1107,11 @@ export default function DocsShell({
 
 	return (
 		<div className="kd-root">
-			<header className="kd-topbar kd-doc-header">
-				<div className="kd-topbar-left" ref={dropdownRef}>
-					<Link href="/" className="kd-brand kd-doc-brand" title="Kastrick Documentation">
-						<span className="kd-doc-brand-full">
-							<span className="kd-doc-brand-name">Kastrick</span>
-							<span className="kd-doc-brand-subtitle">(Docs)</span>
-						</span>
-						<span className="kd-doc-brand-compact" aria-hidden="true">K8D</span>
-					</Link>
+			<header className="kd-topbar kd-doc-header kd-acrylic-header">
+				<div className="kd-topbar-left">
+					<KastrickBrand size="header" projectId={project.id} projectName={project.name} showCompactOnMobile />
 
-					{/* Interactive Path Hierarchy: / <project> / <slug> */}
-					<nav className="kd-path-bar" aria-label="Documentation path">
-						<div className="kd-dropdown">
-							<button
-								type="button"
-								className="kd-slash-btn"
-								title="Switch project"
-								onClick={() => {
-									setPagesOpen(false);
-									setProjectsOpen((o) => !o);
-								}}
-							>
-								/
-							</button>
-							<Link href={`/${project.id}`} className="kd-path-seg">
-								{project.id}
-							</Link>
-							{projectsOpen && (
-								<div className="kd-dropdown-menu">
-									{manifest.projects.map((proj) => (
-										<Link
-											key={proj.id}
-											href={`/${proj.id}`}
-											className={`kd-dropdown-item ${proj.id === project.id ? "active" : ""}`}
-											onClick={() => setProjectsOpen(false)}
-										>
-											<div className="kd-dropdown-item-head">
-												<span>/{proj.id} · {proj.name}</span>
-												{!proj.established && <span className="kd-badge-notest">NOT_EST</span>}
-											</div>
-											<small>{proj.description}</small>
-										</Link>
-									))}
-								</div>
-							)}
-						</div>
 
-						{page && (
-							<div className="kd-dropdown">
-								<button
-									type="button"
-									className="kd-slash-btn"
-									title={`Browse /${project.id} pages`}
-									onClick={() => {
-										setProjectsOpen(false);
-										setPagesOpen((o) => !o);
-									}}
-								>
-									/
-								</button>
-								<button
-									type="button"
-									className="kd-path-seg kd-path-seg-active"
-									onClick={() => {
-										setProjectsOpen(false);
-										setPagesOpen((o) => !o);
-									}}
-								>
-									{page.slug} ▾
-								</button>
-								{pagesOpen && (
-									<div className="kd-dropdown-menu kd-pages-menu">
-										<Link
-											href={`/${project.id}`}
-											className="kd-dropdown-item"
-											onClick={() => setPagesOpen(false)}
-										>
-											<div className="kd-dropdown-item-head">
-												<span>/{project.id}</span>
-												<span className="kd-badge-notest">INDEX</span>
-											</div>
-											<small>Project landing &amp; full page list</small>
-										</Link>
-										{project.pages.map((item) => (
-											<Link
-												key={item.slug}
-												href={`/${project.id}/${item.slug}`}
-												className={`kd-dropdown-item ${item.slug === page.slug ? "active" : ""}`}
-												onClick={() => setPagesOpen(false)}
-											>
-												<div className="kd-dropdown-item-head">
-													<span>/{project.id}/{item.slug}</span>
-													<span className="kd-badge-notest">{[item.generationLabel, item.track.toUpperCase()].filter(Boolean).join(" · ")}</span>
-												</div>
-												<small>{item.title}</small>
-											</Link>
-										))}
-									</div>
-								)}
-							</div>
-						)}
-					</nav>
 				</div>
 				<div className="kd-search-center" ref={searchPanelRef}>
 					<div className="kd-search-field">
@@ -1073,7 +1140,7 @@ export default function DocsShell({
 							<div className="kd-search-toolbar">
 								<div className="kd-search-scopes" aria-label="Search scope">
 									<button type="button" className={searchScope === "project" ? "active" : ""} aria-pressed={searchScope === "project"} onClick={() => setSearchScope("project")}>
-										{project.name}
+										<ProjectNameText projectId={project.id} name={project.name} />
 									</button>
 									<button type="button" className={searchScope === "all" ? "active" : ""} aria-pressed={searchScope === "all"} onClick={() => setSearchScope("all")}>
 										All projects
@@ -1131,11 +1198,13 @@ export default function DocsShell({
 				</div>
 
 				<div className="kd-topbar-right">
-					<button type="button" className="kd-btn-secondary" onClick={() => setBookmarksOpen(true)}>
-						Pinned ({bookmarks.length})
-					</button>
-					<button type="button" className="kd-btn-secondary" onClick={() => setNotebookOpen(true)}>
-						Notebook ({notebook.length})
+					<button
+						type="button"
+						className="kd-btn-secondary"
+						onClick={openSettings}
+						title="Manage Cookies, Storage, and Opt-In Offline Mode"
+					>
+						{offlineEnabled ? "Offline · On" : "Cookies"}
 					</button>
 					<a href={project.repoUrl} target="_blank" rel="noopener noreferrer" className="kd-repo-link">
 						GitHub
@@ -1242,11 +1311,103 @@ export default function DocsShell({
 				</aside>
 
 				<main className="kd-main">
-					<div className="kd-page-actions">
+					<div className="kd-page-actions kd-page-actions-split" ref={dropdownRef}>
+					{/* Interactive Path Hierarchy: / <project> / <slug> */}
+					<nav className="kd-path-bar" aria-label="Documentation path">
+						<div className="kd-dropdown">
+							<button
+								type="button"
+								className="kd-slash-btn"
+								title="Switch project"
+								onClick={() => {
+									setPagesOpen(false);
+									setProjectsOpen((o) => !o);
+								}}
+							>
+								/
+							</button>
+							<Link href={`/${project.id}`} className="kd-path-seg">
+								{project.id}
+							</Link>
+							{projectsOpen && (
+								<div className="kd-dropdown-menu">
+									{manifest.projects.map((proj) => (
+										<Link
+											key={proj.id}
+											href={`/${proj.id}`}
+											className={`kd-dropdown-item ${proj.id === project.id ? "active" : ""}`}
+											onClick={() => setProjectsOpen(false)}
+										>
+											<div className="kd-dropdown-item-head">
+												<span>/{proj.id} · {proj.name}</span>
+												{!proj.established && <span className="kd-badge-notest">NOT_EST</span>}
+											</div>
+											<small>{proj.description}</small>
+										</Link>
+									))}
+								</div>
+							)}
+						</div>
+
+						{page && (
+							<div className="kd-dropdown">
+								<button
+									type="button"
+									className="kd-slash-btn"
+									title={`Browse /${project.id} pages`}
+									onClick={() => {
+										setProjectsOpen(false);
+										setPagesOpen((o) => !o);
+									}}
+								>
+									/
+								</button>
+								<button
+									type="button"
+									className="kd-path-seg kd-path-seg-active"
+									onClick={() => {
+										setProjectsOpen(false);
+										setPagesOpen((o) => !o);
+									}}
+								>
+									{page.slug} ▾
+								</button>
+								{pagesOpen && (
+									<div className="kd-dropdown-menu kd-pages-menu">
+										<Link
+											href={`/${project.id}`}
+											className="kd-dropdown-item"
+											onClick={() => setPagesOpen(false)}
+										>
+											<div className="kd-dropdown-item-head">
+												<span>/{project.id}</span>
+												<span className="kd-badge-notest">INDEX</span>
+											</div>
+											<small>Project landing &amp; full page list</small>
+										</Link>
+										{project.pages.map((item) => (
+											<Link
+												key={item.slug}
+												href={`/${project.id}/${item.slug}`}
+												className={`kd-dropdown-item ${item.slug === page.slug ? "active" : ""}`}
+												onClick={() => setPagesOpen(false)}
+											>
+												<div className="kd-dropdown-item-head">
+													<span>/{project.id}/{item.slug}</span>
+													<span className="kd-badge-notest">{[item.generationLabel, item.track.toUpperCase()].filter(Boolean).join(" · ")}</span>
+												</div>
+												<small>{item.title}</small>
+											</Link>
+										))}
+									</div>
+								)}
+							</div>
+						)}
+					</nav>
 						<button
 							type="button"
 							className="kd-btn-secondary"
-							onClick={() => togglePin("", page?.title ?? project.name)}
+							onClick={() => requireConsent("Pinned Pages", () => togglePin("", page?.title ?? project.name))}
 						>
 							Pin Page
 						</button>
@@ -1265,11 +1426,18 @@ export default function DocsShell({
 							<p>{project.description}</p>
 						</section>
 					) : (
-						<article
-							ref={articleRef}
-							className="kd-article"
-							dangerouslySetInnerHTML={{ __html: htmlContent }}
-						/>
+						<article ref={articleRef} className="kd-article">
+							{rawMarkdown.trim() ? (
+								<GitHubMarkdown
+									markdown={rawMarkdown}
+									repo={project.repo}
+									branch={page?.sourceBranch ?? activeGenerationRecord?.branch ?? project.branch}
+									sourcePath={page?.sourcePath}
+								/>
+							) : (
+								<div dangerouslySetInnerHTML={{ __html: htmlContent }} />
+							)}
+						</article>
 					)}
 
 
@@ -1277,7 +1445,14 @@ export default function DocsShell({
 
 				<aside className="kd-toc" aria-label="On this page">
 					<div className="kd-toc-layout">
-						<div className="kd-toc-row">
+						<div className="kd-toc-row kd-toc-row-with-rail">
+							<ReadingScrollRail
+								projectId={project.id}
+								projectName={project.name}
+								progress={articleProgress}
+								bottomLocked={bottomLocked}
+								unlockRemaining={footerUnlockRemaining}
+							/>
 							<div className="kd-toc-panel" key={page?.slug ?? project.id}>
 								<section className="kd-toc-summary" aria-label="Page reading details">
 									<div className="kd-toc-panel-heading">
@@ -1314,6 +1489,27 @@ export default function DocsShell({
 									>
 										Share
 									</button>
+									<div className="kd-toc-tools" aria-label="Reading tools">
+										<button
+											type="button"
+											className="kd-btn-secondary"
+											onClick={() => openNotepad("pins")}
+										>
+											Pinned ({bookmarks.length})
+										</button>
+										<button
+											type="button"
+											className="kd-btn-secondary"
+											onClick={() => openNotepad("notebook")}
+										>
+											Notebook ({notebook.length})
+										</button>
+									</div>
+									{bottomLocked && (
+										<div className="kd-bottom-latch-hint" role="status">
+											End of doc · scroll {footerUnlockRemaining}× for footer
+										</div>
+									)}
 								</section>
 
 								<nav className="kd-toc-outline" aria-label="Page sections">
@@ -1351,10 +1547,7 @@ export default function DocsShell({
 			<footer className="kd-doc-site-footer">
 				<div className="kd-doc-footer-inner">
 					<div className="kd-doc-footer-brand">
-						<Link href="/" className="kd-doc-footer-wordmark">
-							<span>Kastrick</span>
-							<small>(Docs)</small>
-						</Link>
+						<KastrickBrand size="footer" />
 						<p>Project documentation, references, and practical guides.</p>
 					</div>
 					<div className="kd-doc-footer-links">
@@ -1376,7 +1569,7 @@ export default function DocsShell({
 					</div>
 					<div className="kd-doc-footer-meta">
 						<span>/{project.id}/{page?.slug ?? "overview"}</span>
-						<span>© {new Date().getFullYear()} Kastrick Platform</span>
+						<span>© {new Date().getFullYear()} <KastrickWordmark /> Platform</span>
 					</div>
 				</div>
 			</footer>
@@ -1413,137 +1606,25 @@ export default function DocsShell({
 				</div>
 			)}
 
-			{bookmarksOpen && (
-				<div className="kd-modal-backdrop" onClick={() => setBookmarksOpen(false)}>
-					<div className="kd-modal" onClick={(e) => e.stopPropagation()}>
-						<h3>Pinned Docs &amp; Guides</h3>
-						<ul className="kd-search-results">
-							{bookmarks.map((b) => (
-								<li key={b.key}>
-									<Link
-										href={`/${b.projectId}/${b.slug}${b.anchor ? `#-es?move=${encodeURIComponent(b.anchor)}&offset=-84&duration=550` : ""}`}
-										onClick={() => setBookmarksOpen(false)}
-									>
-										<strong>{b.title}</strong>
-										<span>
-											{b.projectName} · {b.track.toUpperCase()}
-										</span>
-									</Link>
-								</li>
-							))}
-						</ul>
-					</div>
-				</div>
+			{notepadOpen && (
+				<React.Suspense fallback={null}>
+					<LazyNotepadDock
+						activeTab={notepadTab}
+						onTabChange={setNotepadTab}
+						onClose={() => setNotepadOpen(false)}
+						currentProjectId={project.id}
+						currentPageTitle={page?.title ?? project.name}
+						bookmarks={bookmarks}
+						notebook={notebook}
+						onPinCurrentPage={() => togglePin("", page?.title ?? project.name)}
+						onRemoveBookmark={(key) => persistBookmarks(bookmarks.filter((b) => b.key !== key))}
+						onUpdateNote={updateNotebookNote}
+						onRemoveNote={removeNotebookItem}
+						onCopyQuote={copyNotebookQuote}
+						onExportNotebook={handleExportNotebook}
+					/>
+				</React.Suspense>
 			)}
-
-			{notebookOpen && (
-				<div className="kd-modal-backdrop kd-notebook-backdrop" onClick={() => setNotebookOpen(false)}>
-					<section
-						className="kd-modal kd-notebook-modal"
-						role="dialog"
-						aria-modal="true"
-						aria-labelledby="kd-notebook-title"
-						onClick={(e) => e.stopPropagation()}
-					>
-						<header className="kd-notebook-header">
-							<div>
-								<div className="kd-notebook-eyebrow">PERSONAL RESEARCH</div>
-								<h3 id="kd-notebook-title">Notebook <span>{notebook.length} saved</span></h3>
-							</div>
-							<button type="button" className="kd-notebook-close" onClick={() => setNotebookOpen(false)}>
-								Close <span aria-hidden="true">×</span>
-							</button>
-						</header>
-
-						<div className="kd-notebook-toolbar">
-							<input
-								type="search"
-								value={notebookQuery}
-								onChange={(e) => setNotebookQuery(e.target.value)}
-								placeholder="Search quotes, notes, projects..."
-								className="kd-search-input"
-								aria-label="Search Notebook"
-							/>
-							<div className="kd-notebook-filters" aria-label="Filter Notebook entries">
-								<button
-									type="button"
-									className={notebookScope === "all" ? "active" : ""}
-									aria-pressed={notebookScope === "all"}
-									onClick={() => setNotebookScope("all")}
-								>
-									All projects
-								</button>
-								<button
-									type="button"
-									className={notebookScope === "project" ? "active" : ""}
-									aria-pressed={notebookScope === "project"}
-									onClick={() => setNotebookScope("project")}
-								>
-									This project
-								</button>
-							</div>
-							<button
-								type="button"
-								className="kd-btn-secondary kd-notebook-export"
-								onClick={handleExportNotebook}
-								disabled={notebook.length === 0}
-							>
-								Export .md
-							</button>
-						</div>
-
-						<div className="kd-notebook-list">
-							{filteredNotebook.length === 0 ? (
-								<div className="kd-notebook-empty">
-									<strong>{notebook.length === 0 ? "Nothing saved yet" : "No matching highlights"}</strong>
-									<p>
-										{notebook.length === 0
-											? "Select a passage in any documentation page and choose Notebook to keep it here."
-											: "Try a different search or switch the project filter."}
-									</p>
-								</div>
-							) : (
-								filteredNotebook.map((item) => (
-									<article key={item.id} className="kd-notebook-entry">
-										<div className="kd-notebook-entry-top">
-											<span>{item.projectName} <i>·</i> {item.track.toUpperCase()}</span>
-											<button
-												type="button"
-												className="kd-notebook-remove"
-												onClick={() => removeNotebookItem(item.id)}
-												aria-label={"Remove highlight from " + item.pageTitle}
-											>
-												Remove
-											</button>
-										</div>
-										<blockquote className="kd-notebook-quote">{item.quote}</blockquote>
-										<div className="kd-notebook-source">
-											<Link href={notebookSourceHref(item)} onClick={() => setNotebookOpen(false)}>
-												{item.pageTitle} <span aria-hidden="true">↗</span>
-											</Link>
-											<time>{formatNotebookDate(item.createdAt)}</time>
-										</div>
-										<textarea
-											value={item.note}
-											onChange={(e) => updateNotebookNote(item.id, e.target.value)}
-											placeholder="Add your note or context..."
-											rows={2}
-											aria-label={"Note for " + item.pageTitle}
-										/>
-										<div className="kd-notebook-entry-actions">
-											<button type="button" onClick={() => copyNotebookQuote(item.quote)}>Copy quote</button>
-											<Link href={notebookSourceHref(item)} onClick={() => setNotebookOpen(false)}>
-												Open source
-											</Link>
-										</div>
-									</article>
-								))
-							)}
-						</div>
-					</section>
-				</div>
-			)}
-
 
 			{toast && <div className="kd-toast">{toast}</div>}
 		</div>

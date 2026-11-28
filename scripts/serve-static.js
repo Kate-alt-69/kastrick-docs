@@ -35,6 +35,7 @@ const mimeTypes = {
 	".avif": "image/avif",
 	".css": "text/css; charset=utf-8",
 	".gif": "image/gif",
+	".gz": "application/gzip",
 	".html": "text/html; charset=utf-8",
 	".ico": "image/x-icon",
 	".jpeg": "image/jpeg",
@@ -70,7 +71,7 @@ function resolveRequestPath(requestUrl) {
 
 	// Static export emits the resolver as /share.html or /share/index.html.
 	// Keep the browser URL intact so ShareResolver can read the 8-char path token.
-	const isShareCodePath = /^\/share\/[A-Za-z0-9]{8}\/?$/.test(pathname);
+	const isShareCodePath = /^\/share\/(?:[A-Za-z0-9]{8}|[A-Za-z0-9]{10})\/?$/.test(pathname);
 	const relativePath = isShareCodePath ? "share" : segments.join(path.sep);
 	const basePath = path.resolve(staticRoot, relativePath);
 	const rootPrefix = staticRoot.endsWith(path.sep) ? staticRoot : staticRoot + path.sep;

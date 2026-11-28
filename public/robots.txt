@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /nextjs-engine/v1
+Disallow: /test-manim
+Disallow: /share
+
+Sitemap: https://kastrick-docs.vercel.app/sitemap.xml
