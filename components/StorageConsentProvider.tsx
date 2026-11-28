@@ -7,6 +7,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { EngineBrowser } from "@/engine";
+import { ensureSessionPartition, resetSessionPartition } from "@/lib/cacheManifest";
 import {
 	disableOfflineArchive,
 	enableOfflineArchive,
@@ -83,6 +84,18 @@ export default function StorageConsentProvider({
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [pendingFeature, setPendingFeature] = useState("");
 	const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+
+	// Initialize per-visitor session partition and re-roll cleanly on Ctrl+Shift+R.
+	useEffect(() => {
+		ensureSessionPartition(false);
+		const onHardReloadKey = (event: KeyboardEvent) => {
+			if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "r") {
+				resetSessionPartition();
+			}
+		};
+		window.addEventListener("keydown", onHardReloadKey);
+		return () => window.removeEventListener("keydown", onHardReloadKey);
+	}, []);
 
 	// Hydrate consent, offline opt-in status, and live EngineBrowser network state.
 	useEffect(() => {

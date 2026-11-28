@@ -13,9 +13,16 @@ import { track as trackEvent } from "@vercel/analytics";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { EngineScroll } from "@/engine";
 import GitHubMarkdown from "@/components/GitHubMarkdown";
+import { KastrickWordmark, ProjectNameText } from "@/components/BrandText";
 import KastrickBrand from "@/components/KastrickBrand";
+import type { NotepadTab } from "@/components/NotepadDock";
+import ReadingScrollRail from "@/components/ReadingScrollRail";
 import { useStorageConsent } from "@/components/StorageConsentProvider";
+
+// Load the mini Notepad++ Pin & Notebook dock strictly on demand.
+const LazyNotepadDock = React.lazy(() => import("@/components/NotepadDock"));
 import type { DocPageMeta, DocTrack, DocsManifest, ProjectRecord } from "@/lib/content";
 import { CANONICAL_DOCS_ORIGIN, normalizeShareAnchor, SHARE_LINK_ORIGIN } from "@/lib/shareCode";
 import { encodeShareState, ENGINE_SCROLL_DEFAULTS } from "@/lib/shareState";
@@ -117,6 +124,7 @@ function notebookSourceHref(item: NotebookItem): string {
 		: "";
 	return "/" + item.projectId + "/" + item.slug + anchor;
 }
+
 
 function formatNotebookDate(timestamp?: number): string {
 	if (!timestamp || !Number.isFinite(timestamp)) return "Saved previously";
@@ -252,7 +260,7 @@ export default function DocsShell({
 	rawMarkdown,
 }: DocsShellProps) {
 	const router = useRouter();
-	const { requireConsent, openSettings, offlineEnabled } = useStorageConsent();
+	const { hasConsent, requireConsent, openSettings, offlineEnabled } = useStorageConsent();
 	const activeGeneration = page?.generation ?? project.generations?.[0]?.id ?? null;
 	const activeGenerationRecord = project.generations?.find((generation) => generation.id === activeGeneration);
 	const [projectsOpen, setProjectsOpen] = useState(false);
@@ -267,8 +275,10 @@ export default function DocsShell({
 	const [selectedSearchIndex, setSelectedSearchIndex] = useState(0);
 	const [searchLoadNonce, setSearchLoadNonce] = useState(0);
 	const [highlightTerm, setHighlightTerm] = useState("");
-	const [bookmarksOpen, setBookmarksOpen] = useState(false);
-	const [notebookOpen, setNotebookOpen] = useState(false);
+	const [notepadOpen, setNotepadOpen] = useState(false);
+	const [notepadTab, setNotepadTab] = useState<NotepadTab>("pins");
+	const [bottomLocked, setBottomLocked] = useState(false);
+	const [footerUnlockRemaining, setFooterUnlockRemaining] = useState(2);
 	const [mobileNavOpen, setMobileNavOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const [toast, setToast] = useState<string | null>(null);
@@ -278,8 +288,6 @@ export default function DocsShell({
 	const [lastAnchor, setLastAnchor] = useState("top");
 	const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
 	const [notebook, setNotebook] = useState<NotebookItem[]>([]);
-	const [notebookQuery, setNotebookQuery] = useState("");
-	const [notebookScope, setNotebookScope] = useState<"all" | "project">("all");
 	const [selectionBar, setSelectionBar] = useState<{
 		visible: boolean;
 		left: number;
@@ -291,6 +299,8 @@ export default function DocsShell({
 	const dropdownRef = useRef<HTMLDivElement | null>(null);
 	const mobileNavRef = useRef<HTMLElement | null>(null);
 	const articleRef = useRef<HTMLElement | null>(null);
+	const footerUnlockCountRef = useRef(0);
+	const lastBottomWheelAtRef = useRef(0);
 	const searchInputRef = useRef<HTMLInputElement | null>(null);
 	const searchPanelRef = useRef<HTMLDivElement | null>(null);
 	const openSearchResultRef = useRef<(result: DocsSearchResult) => void>(() => {});
@@ -459,8 +469,9 @@ export default function DocsShell({
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [mobileNavOpen]);
 
-	// Load persisted pins and notebook markings from localStorage.
+	// Load persisted pins and notebook entries once storage consent is active.
 	useEffect(() => {
+		if (!hasConsent) return;
 		try {
 			const rawPins = localStorage.getItem("kastrick-docs-pins");
 			if (rawPins) setBookmarks(JSON.parse(rawPins));
@@ -472,7 +483,7 @@ export default function DocsShell({
 		} catch {
 			// Ignore storage failures in restricted contexts.
 		}
-	}, []);
+	}, [hasConsent]);
 
 	const persistBookmarks = (next: BookmarkItem[]) => {
 		setBookmarks(next);
@@ -488,6 +499,13 @@ export default function DocsShell({
 		} catch {}
 	};
 
+	const openNotepad = (tab: NotepadTab) => {
+		requireConsent(tab === "pins" ? "Pinned Pages" : "Notebook", () => {
+			setNotepadTab(tab);
+			setNotepadOpen(true);
+		});
+	};
+
 	// Close Projects dropdown on outside click.
 	useEffect(() => {
 		const onOutside = (e: MouseEvent) => {
@@ -501,22 +519,60 @@ export default function DocsShell({
 		return () => document.removeEventListener("mousedown", onOutside);
 	}, []);
 
-	// Track the current article section and scroll depth for precise short-share links.
+	// Track true 0%–100% document reading progress via EngineScroll, active heading,
+	// and the 2x-scroll document-bottom latch that holds before revealing the footer.
 	useEffect(() => {
+		EngineScroll.initialize();
+		footerUnlockCountRef.current = 0;
+		setBottomLocked(false);
+		setFooterUnlockRemaining(2);
+
+		const getDocEndY = () => {
+			const article = articleRef.current;
+			if (!article) return 0;
+			const articleTop = article.getBoundingClientRect().top + window.scrollY;
+			return Math.max(0, Math.round(articleTop + article.scrollHeight - window.innerHeight));
+		};
+
 		const onScroll = () => {
 			const doc = document.documentElement;
 			const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight);
+			const scrollY = window.scrollY;
+
 			setScrollPct(maxScroll > 0
-				? Math.max(0, Math.min(100, Math.round((window.scrollY / maxScroll) * 100)))
+				? Math.max(0, Math.min(100, Math.round((scrollY / maxScroll) * 100)))
 				: 0);
 
 			const article = articleRef.current;
 			if (article) {
-				const articleTop = article.getBoundingClientRect().top + window.scrollY;
-				const articleHeight = Math.max(1, article.scrollHeight);
-				const consumed = ((window.scrollY + window.innerHeight - articleTop) / articleHeight) * 100;
-				const nextProgress = Math.max(0, Math.min(100, Math.round(consumed)));
+				const docEndY = getDocEndY();
+				const hasFooterBelow = maxScroll > docEndY + 24;
+
+				// True 0% at top of page (scrollY = 0) and 100% at the bottom of the document.
+				const nextProgress = docEndY <= 2
+					? 0
+					: Math.max(0, Math.min(100, Math.round((scrollY / docEndY) * 100)));
 				setArticleProgress((current) => current === nextProgress ? current : nextProgress);
+
+				// Hold scroll at the end of the document until the user deliberately scrolls down 2x.
+				if (hasFooterBelow && docEndY > 24) {
+					if (scrollY < docEndY - 32) {
+						if (footerUnlockCountRef.current !== 0) {
+							footerUnlockCountRef.current = 0;
+							setFooterUnlockRemaining(2);
+						}
+						setBottomLocked(false);
+					} else if (footerUnlockCountRef.current < 2 && scrollY > docEndY) {
+						window.scrollTo({ top: docEndY, behavior: "auto" });
+						setBottomLocked(true);
+					} else if (footerUnlockCountRef.current < 2 && scrollY >= docEndY - 4) {
+						setBottomLocked(true);
+					} else {
+						setBottomLocked(false);
+					}
+				} else {
+					setBottomLocked(false);
+				}
 			}
 
 			const headings = article?.querySelectorAll<HTMLElement>("h2[id], h3[id]");
@@ -547,15 +603,53 @@ export default function DocsShell({
 			}
 		};
 
+		const onWheel = (event: WheelEvent) => {
+			if (event.deltaY <= 0) return;
+			const article = articleRef.current;
+			if (!article) return;
+
+			const docEndY = getDocEndY();
+			const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+			if (docEndY <= 24 || maxScroll <= docEndY + 24) return;
+			if (footerUnlockCountRef.current >= 2) return;
+
+			// Trigger latch when the user is at (or about to cross) the bottom of the document.
+			if (window.scrollY >= docEndY - 6 || window.scrollY + event.deltaY > docEndY) {
+				event.preventDefault();
+				if (window.scrollY < docEndY) {
+					window.scrollTo({ top: docEndY, behavior: "auto" });
+				}
+				setBottomLocked(true);
+
+				const now = performance.now();
+				if (now - lastBottomWheelAtRef.current >= 260) {
+					lastBottomWheelAtRef.current = now;
+					const nextCount = footerUnlockCountRef.current + 1;
+					footerUnlockCountRef.current = nextCount;
+					const remaining = Math.max(0, 2 - nextCount);
+					setFooterUnlockRemaining(remaining);
+
+					if (nextCount >= 2) {
+						setBottomLocked(false);
+						EngineScroll.move("bottom", { duration: 420, easing: "easeOutCubic" });
+					}
+				}
+			}
+		};
+
 		onScroll();
+		const unsubscribeScroll = EngineScroll.subscribe(onScroll);
 		window.addEventListener("scroll", onScroll, { passive: true });
+		window.addEventListener("wheel", onWheel, { passive: false });
 		window.addEventListener("resize", onScroll);
 		const observer = typeof ResizeObserver !== "undefined"
 			? new ResizeObserver(onScroll)
 			: null;
 		if (observer && articleRef.current) observer.observe(articleRef.current);
 		return () => {
+			unsubscribeScroll();
 			window.removeEventListener("scroll", onScroll);
+			window.removeEventListener("wheel", onWheel);
 			window.removeEventListener("resize", onScroll);
 			observer?.disconnect();
 		};
@@ -662,8 +756,7 @@ export default function DocsShell({
 					sessionStorage.removeItem("kastrick-docs-search-scope");
 				} catch {}
 				setProjectsOpen(false);
-				setBookmarksOpen(false);
-				setNotebookOpen(false);
+				setNotepadOpen(false);
 				setMobileNavOpen(false);
 				setSelectionBar((prev) => ({ ...prev, visible: false }));
 			}
@@ -782,21 +875,6 @@ export default function DocsShell({
 		};
 	}, [rawMarkdown]);
 
-
-	const filteredNotebook = useMemo(() => {
-		const search = notebookQuery.trim().toLowerCase();
-		return notebook.filter((item) => {
-			if (notebookScope === "project" && item.projectId !== project.id) return false;
-			if (!search) return true;
-			return [
-				item.quote,
-				item.note,
-				item.projectName,
-				item.pageTitle,
-				item.slug,
-			].some((value) => value.toLowerCase().includes(search));
-		});
-	}, [notebook, notebookQuery, notebookScope, project.id]);
 
 	const searchResults = useMemo(() => {
 		const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -1031,7 +1109,7 @@ export default function DocsShell({
 		<div className="kd-root">
 			<header className="kd-topbar kd-doc-header kd-acrylic-header">
 				<div className="kd-topbar-left">
-					<KastrickBrand size="header" projectName={project.name} showCompactOnMobile />
+					<KastrickBrand size="header" projectId={project.id} projectName={project.name} showCompactOnMobile />
 
 
 				</div>
@@ -1062,7 +1140,7 @@ export default function DocsShell({
 							<div className="kd-search-toolbar">
 								<div className="kd-search-scopes" aria-label="Search scope">
 									<button type="button" className={searchScope === "project" ? "active" : ""} aria-pressed={searchScope === "project"} onClick={() => setSearchScope("project")}>
-										{project.name}
+										<ProjectNameText projectId={project.id} name={project.name} />
 									</button>
 									<button type="button" className={searchScope === "all" ? "active" : ""} aria-pressed={searchScope === "all"} onClick={() => setSearchScope("all")}>
 										All projects
@@ -1329,7 +1407,7 @@ export default function DocsShell({
 						<button
 							type="button"
 							className="kd-btn-secondary"
-							onClick={() => togglePin("", page?.title ?? project.name)}
+							onClick={() => requireConsent("Pinned Pages", () => togglePin("", page?.title ?? project.name))}
 						>
 							Pin Page
 						</button>
@@ -1367,7 +1445,14 @@ export default function DocsShell({
 
 				<aside className="kd-toc" aria-label="On this page">
 					<div className="kd-toc-layout">
-						<div className="kd-toc-row">
+						<div className="kd-toc-row kd-toc-row-with-rail">
+							<ReadingScrollRail
+								projectId={project.id}
+								projectName={project.name}
+								progress={articleProgress}
+								bottomLocked={bottomLocked}
+								unlockRemaining={footerUnlockRemaining}
+							/>
 							<div className="kd-toc-panel" key={page?.slug ?? project.id}>
 								<section className="kd-toc-summary" aria-label="Page reading details">
 									<div className="kd-toc-panel-heading">
@@ -1408,18 +1493,23 @@ export default function DocsShell({
 										<button
 											type="button"
 											className="kd-btn-secondary"
-											onClick={() => requireConsent("Pinned Pages", () => setBookmarksOpen(true))}
+											onClick={() => openNotepad("pins")}
 										>
 											Pinned ({bookmarks.length})
 										</button>
 										<button
 											type="button"
 											className="kd-btn-secondary"
-											onClick={() => requireConsent("Notebook", () => setNotebookOpen(true))}
+											onClick={() => openNotepad("notebook")}
 										>
 											Notebook ({notebook.length})
 										</button>
 									</div>
+									{bottomLocked && (
+										<div className="kd-bottom-latch-hint" role="status">
+											End of doc · scroll {footerUnlockRemaining}× for footer
+										</div>
+									)}
 								</section>
 
 								<nav className="kd-toc-outline" aria-label="Page sections">
@@ -1479,7 +1569,7 @@ export default function DocsShell({
 					</div>
 					<div className="kd-doc-footer-meta">
 						<span>/{project.id}/{page?.slug ?? "overview"}</span>
-						<span>© {new Date().getFullYear()} Kastrick Platform</span>
+						<span>© {new Date().getFullYear()} <KastrickWordmark /> Platform</span>
 					</div>
 				</div>
 			</footer>
@@ -1516,137 +1606,25 @@ export default function DocsShell({
 				</div>
 			)}
 
-			{bookmarksOpen && (
-				<div className="kd-modal-backdrop" onClick={() => setBookmarksOpen(false)}>
-					<div className="kd-modal" onClick={(e) => e.stopPropagation()}>
-						<h3>Pinned Docs &amp; Guides</h3>
-						<ul className="kd-search-results">
-							{bookmarks.map((b) => (
-								<li key={b.key}>
-									<Link
-										href={`/${b.projectId}/${b.slug}${b.anchor ? `#-es?move=${encodeURIComponent(b.anchor)}&offset=-84&duration=550` : ""}`}
-										onClick={() => setBookmarksOpen(false)}
-									>
-										<strong>{b.title}</strong>
-										<span>
-											{b.projectName} · {b.track.toUpperCase()}
-										</span>
-									</Link>
-								</li>
-							))}
-						</ul>
-					</div>
-				</div>
+			{notepadOpen && (
+				<React.Suspense fallback={null}>
+					<LazyNotepadDock
+						activeTab={notepadTab}
+						onTabChange={setNotepadTab}
+						onClose={() => setNotepadOpen(false)}
+						currentProjectId={project.id}
+						currentPageTitle={page?.title ?? project.name}
+						bookmarks={bookmarks}
+						notebook={notebook}
+						onPinCurrentPage={() => togglePin("", page?.title ?? project.name)}
+						onRemoveBookmark={(key) => persistBookmarks(bookmarks.filter((b) => b.key !== key))}
+						onUpdateNote={updateNotebookNote}
+						onRemoveNote={removeNotebookItem}
+						onCopyQuote={copyNotebookQuote}
+						onExportNotebook={handleExportNotebook}
+					/>
+				</React.Suspense>
 			)}
-
-			{notebookOpen && (
-				<div className="kd-modal-backdrop kd-notebook-backdrop" onClick={() => setNotebookOpen(false)}>
-					<section
-						className="kd-modal kd-notebook-modal"
-						role="dialog"
-						aria-modal="true"
-						aria-labelledby="kd-notebook-title"
-						onClick={(e) => e.stopPropagation()}
-					>
-						<header className="kd-notebook-header">
-							<div>
-								<div className="kd-notebook-eyebrow">PERSONAL RESEARCH</div>
-								<h3 id="kd-notebook-title">Notebook <span>{notebook.length} saved</span></h3>
-							</div>
-							<button type="button" className="kd-notebook-close" onClick={() => setNotebookOpen(false)}>
-								Close <span aria-hidden="true">×</span>
-							</button>
-						</header>
-
-						<div className="kd-notebook-toolbar">
-							<input
-								type="search"
-								value={notebookQuery}
-								onChange={(e) => setNotebookQuery(e.target.value)}
-								placeholder="Search quotes, notes, projects..."
-								className="kd-search-input"
-								aria-label="Search Notebook"
-							/>
-							<div className="kd-notebook-filters" aria-label="Filter Notebook entries">
-								<button
-									type="button"
-									className={notebookScope === "all" ? "active" : ""}
-									aria-pressed={notebookScope === "all"}
-									onClick={() => setNotebookScope("all")}
-								>
-									All projects
-								</button>
-								<button
-									type="button"
-									className={notebookScope === "project" ? "active" : ""}
-									aria-pressed={notebookScope === "project"}
-									onClick={() => setNotebookScope("project")}
-								>
-									This project
-								</button>
-							</div>
-							<button
-								type="button"
-								className="kd-btn-secondary kd-notebook-export"
-								onClick={handleExportNotebook}
-								disabled={notebook.length === 0}
-							>
-								Export .md
-							</button>
-						</div>
-
-						<div className="kd-notebook-list">
-							{filteredNotebook.length === 0 ? (
-								<div className="kd-notebook-empty">
-									<strong>{notebook.length === 0 ? "Nothing saved yet" : "No matching highlights"}</strong>
-									<p>
-										{notebook.length === 0
-											? "Select a passage in any documentation page and choose Notebook to keep it here."
-											: "Try a different search or switch the project filter."}
-									</p>
-								</div>
-							) : (
-								filteredNotebook.map((item) => (
-									<article key={item.id} className="kd-notebook-entry">
-										<div className="kd-notebook-entry-top">
-											<span>{item.projectName} <i>·</i> {item.track.toUpperCase()}</span>
-											<button
-												type="button"
-												className="kd-notebook-remove"
-												onClick={() => removeNotebookItem(item.id)}
-												aria-label={"Remove highlight from " + item.pageTitle}
-											>
-												Remove
-											</button>
-										</div>
-										<blockquote className="kd-notebook-quote">{item.quote}</blockquote>
-										<div className="kd-notebook-source">
-											<Link href={notebookSourceHref(item)} onClick={() => setNotebookOpen(false)}>
-												{item.pageTitle} <span aria-hidden="true">↗</span>
-											</Link>
-											<time>{formatNotebookDate(item.createdAt)}</time>
-										</div>
-										<textarea
-											value={item.note}
-											onChange={(e) => updateNotebookNote(item.id, e.target.value)}
-											placeholder="Add your note or context..."
-											rows={2}
-											aria-label={"Note for " + item.pageTitle}
-										/>
-										<div className="kd-notebook-entry-actions">
-											<button type="button" onClick={() => copyNotebookQuote(item.quote)}>Copy quote</button>
-											<Link href={notebookSourceHref(item)} onClick={() => setNotebookOpen(false)}>
-												Open source
-											</Link>
-										</div>
-									</article>
-								))
-							)}
-						</div>
-					</section>
-				</div>
-			)}
-
 
 			{toast && <div className="kd-toast">{toast}</div>}
 		</div>

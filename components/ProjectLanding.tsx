@@ -1,5 +1,8 @@
+// components/ProjectLanding.tsx — Shared project overview and documentation index page.
+
 import Link from "next/link";
 import type { CSSProperties } from "react";
+import { EngineWordmark, ProjectNameText, getProjectLogo } from "@/components/BrandText";
 import KastrickBrand from "@/components/KastrickBrand";
 import type { DocPageMeta, DocGeneration, ProjectRecord } from "@/lib/content";
 
@@ -115,6 +118,8 @@ export default function ProjectLanding({ project }: ProjectLandingProps) {
 	const docsPages = project.pages.filter((page) => page.track === "docs");
 	const guidePages = project.pages.filter((page) => page.track === "guides");
 	const docsGroups = groupPages(docsPages);
+	const logo = getProjectLogo(project.id);
+	const isNextjsEngine = project.id === "nextjs-engine";
 	const isPending = !project.established;
 	const stateLabel = isPending
 		? "In preparation"
@@ -130,8 +135,7 @@ export default function ProjectLanding({ project }: ProjectLandingProps) {
 		<div className="kd-project-root kd-classic-project-root" data-project={project.id} style={accentStyle}>
 			<header className="kd-topbar kd-project-topbar kd-classic-project-topbar kd-acrylic-header">
 				<div className="kd-topbar-left">
-					<KastrickBrand size="header" projectName={project.name} showCompactOnMobile />
-
+					<KastrickBrand size="header" projectId={project.id} projectName={project.name} showCompactOnMobile />
 				</div>
 				<div className="kd-topbar-right">
 					<a href={project.repoUrl} target="_blank" rel="noopener noreferrer" className="kd-repo-link">
@@ -145,7 +149,20 @@ export default function ProjectLanding({ project }: ProjectLandingProps) {
 				<section className="kd-classic-project-hero" aria-labelledby="kd-project-title">
 					<div className="kd-classic-project-copy">
 						<p className="kd-classic-project-eyebrow">PROJECT DOCUMENTATION</p>
-						<h1 id="kd-project-title">{project.name}</h1>
+						<div className="kd-project-hero-title-row">
+							{logo && (
+								<img
+									src={logo.badge}
+									alt={logo.alt}
+									width={52}
+									height={52}
+									className="kd-project-hero-logo"
+								/>
+							)}
+							<h1 id="kd-project-title">
+								<ProjectNameText projectId={project.id} name={project.name} />
+							</h1>
+						</div>
 						<p className="kd-classic-project-description">{project.description}</p>
 						<div className="kd-classic-project-tags">
 							<span className={`kd-classic-project-state ${isPending ? "is-pending" : ""}`}>{stateLabel}</span>
@@ -199,6 +216,19 @@ export default function ProjectLanding({ project }: ProjectLandingProps) {
 						<a href={project.repoUrl} target="_blank" rel="noopener noreferrer">View source repository ↗</a>
 					</aside>
 				</section>
+
+				{isNextjsEngine && (
+					<aside className="kd-project-notice" role="note">
+						<span className="kd-project-notice-label">Gen 3 naming note</span>
+						<p>
+							<EngineWordmark /> is rebranding to{" "}
+							<strong>
+								<EngineWordmark variant="gen3" />
+							</strong>{" "}
+							for Generation 3. Existing <EngineWordmark /> routes and Generation 2 archives remain unchanged.
+						</p>
+					</aside>
+				)}
 
 				{project.rebaseNotice && (
 					<aside className="kd-project-notice" role="note">

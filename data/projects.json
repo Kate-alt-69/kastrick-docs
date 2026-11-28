@@ -135,7 +135,7 @@
 		},
 		{
 			"id": "nextjs-engine",
-			"name": "Next.js Engine",
+			"name": "nextjs-engine",
 			"repo": "Kastrick8/nextjs-engine",
 			"repoUrl": "https://github.com/Kastrick8/nextjs-engine",
 			"originalSiteUrl": "https://kastrick.vercel.app/project/nextjs-engine",
@@ -158,7 +158,8 @@
 			"excludePaths": [
 				"docs/engine-components",
 				"docs/release",
-				"docs/gen3"
+				"docs/gen3",
+				"docs/3/engine-components"
 			],
 			"guidesPaths": [
 				"docs/3/guides",
@@ -226,7 +227,9 @@
 					"guidesPaths": [
 						"docs/3/guides"
 					],
-					"excludePaths": [],
+					"excludePaths": [
+						"docs/3/engine-components"
+					],
 					"defaultSlug": "docs/3",
 					"sectionMap": {
 						"README.md": "Project Overview",
@@ -288,7 +291,10 @@
 					"guidesPaths": [
 						"docs/2/guides"
 					],
-					"excludePaths": [],
+					"excludePaths": [
+						"docs/2/engine-components",
+						"docs/2/styling.md"
+					],
 					"defaultSlug": "docs/2",
 					"sectionMap": {
 						"docs/2": "Getting Started",

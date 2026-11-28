@@ -4,10 +4,13 @@
 //   - Project & doc pages: "Kastrick × <Project>" / "(Documentation)"
 
 import Link from "next/link";
+import { KastrickWordmark, ProjectNameText } from "@/components/BrandText";
 
 export interface KastrickBrandProps {
 	/** Visual sizing preset for header or footer placement. */
 	size?: "header" | "footer";
+	/** Optional project ID for canonical typography matching. */
+	projectId?: string;
 	/** Optional project name to display as "Kastrick × <projectName>". */
 	projectName?: string;
 	/** Collapse the full wordmark to a compact K8D label on narrow screens. */
@@ -22,6 +25,7 @@ export interface KastrickBrandProps {
  */
 export default function KastrickBrand({
 	size = "header",
+	projectId,
 	projectName,
 	showCompactOnMobile = false,
 	className = "",
@@ -55,12 +59,14 @@ export default function KastrickBrand({
 			/>
 			<span className="kd-doc-brand-full">
 				<span className="kd-doc-brand-name">
-					Kastrick
+					<KastrickWordmark />
 					{projectName && (
 						<>
 							{" "}
 							<span className="kd-doc-brand-cross" aria-hidden="true">×</span>{" "}
-							<span className="kd-doc-brand-project">{projectName}</span>
+							<span className="kd-doc-brand-project">
+								<ProjectNameText projectId={projectId} name={projectName} />
+							</span>
 						</>
 					)}
 				</span>

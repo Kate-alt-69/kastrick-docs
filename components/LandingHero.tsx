@@ -2,9 +2,16 @@
 
 import Link from "next/link";
 import type { CSSProperties } from "react";
+import {
+	EngineWordmark,
+	KastrickWordmark,
+	ProjectNameText,
+	getProjectLogo,
+} from "@/components/BrandText";
 import HeroArchitectureSvg from "@/components/HeroArchitectureSvg";
 import KastrickBrand from "@/components/KastrickBrand";
 import LandingTopbar from "@/components/LandingTopbar";
+import SmoothScrollButton from "@/components/SmoothScrollButton";
 
 export interface LandingProject {
 	id: string;
@@ -31,6 +38,13 @@ export interface LandingSiteData {
 	projects: LandingProject[];
 }
 
+interface EngineLearningTrack {
+	number: string;
+	title: string;
+	description: string;
+	href: string;
+}
+
 const projectKinds: Record<string, string> = {
 	rbe: "SYSTEMS / RUST",
 	"nextjs-engine": "WEB PLATFORM",
@@ -39,6 +53,34 @@ const projectKinds: Record<string, string> = {
 	"packagex-sdks": "DEVELOPER TOOLING",
 	"kastricks-utility": "CREATOR SOFTWARE",
 };
+
+/** Verified Generation 3 documentation entry points for the Learn nextjs-engine section. */
+const engineLearningTracks: EngineLearningTrack[] = [
+	{
+		number: "01",
+		title: "Getting Started",
+		description: "Install the engine, wire up withEngine, and author your first schema page.",
+		href: "/nextjs-engine/docs/3/guides/getting-started",
+	},
+	{
+		number: "02",
+		title: "Compiler & Runtime",
+		description: "Server-first execution plans, client islands, and static schema analysis.",
+		href: "/nextjs-engine/docs/3/ne/compiler",
+	},
+	{
+		number: "03",
+		title: "Engine Modules",
+		description: "EngineScroll, EngineCanvas, EngineImage, EngineForms, and core primitives.",
+		href: "/nextjs-engine/docs/3/module",
+	},
+	{
+		number: "04",
+		title: "Migrating from Gen 2",
+		description: "Upgrade path and breaking changes moving from Generation 2.x to Gen 3.",
+		href: "/nextjs-engine/docs/3/guides/migrating-from-gen2",
+	},
+];
 
 /** Maps raw project status metadata to a concise UI pill label. */
 function statusLabel(project: LandingProject): string {
@@ -51,6 +93,7 @@ function statusLabel(project: LandingProject): string {
 /** Card for an established project with published documentation pages. */
 function ProjectCard({ project, index }: { project: LandingProject; index: number }) {
 	const accentStyle = { "--project-accent": project.accentColor } as CSSProperties;
+	const logo = getProjectLogo(project.id);
 
 	return (
 		<article className="kd-home2-project-card" style={accentStyle}>
@@ -63,8 +106,19 @@ function ProjectCard({ project, index }: { project: LandingProject; index: numbe
 			</div>
 
 			<div className="kd-home2-project-heading">
+				{logo && (
+					<img
+						src={logo.badge}
+						alt={logo.alt}
+						width={32}
+						height={32}
+						className="kd-project-card-logo"
+					/>
+				)}
 				<h3>
-					<Link href={`/${project.id}`}>{project.name}</Link>
+					<Link href={`/${project.id}`}>
+						<ProjectNameText projectId={project.id} name={project.name} />
+					</Link>
 				</h3>
 				{project.badge && <span className="kd-home2-project-badge">{project.badge}</span>}
 			</div>
@@ -111,6 +165,132 @@ function ProjectCard({ project, index }: { project: LandingProject; index: numbe
 	);
 }
 
+/** Dedicated landing section introducing nextjs-engine (rebranding to nexjs-engine for Gen 3). */
+function LearnEngineSection({ project }: { project: LandingProject }) {
+	const logo = getProjectLogo(project.id);
+	const accentStyle = { "--project-accent": project.accentColor } as CSSProperties;
+
+	return (
+		<section
+			id="learn-nextjs-engine"
+			className="kd-home2-section kd-engine-spotlight-section"
+			aria-labelledby="kd-learn-engine-title"
+			style={accentStyle}
+		>
+			<div className="kd-home2-section-heading">
+				<div>
+					<p className="kd-home2-section-kicker">02 / LEARN ENGINE</p>
+					<h2 id="kd-learn-engine-title">
+						Learn <EngineWordmark />
+					</h2>
+				</div>
+				<p>
+					Schema-driven pages, static compilation, and built-in engine modules for React 19
+					and Next.js 16.
+				</p>
+			</div>
+
+			<div className="kd-engine-spotlight">
+				<div className="kd-engine-spotlight-intro">
+					<div className="kd-engine-spotlight-brand">
+						{logo && (
+							<img
+								src={logo.badge}
+								alt={logo.alt}
+								width={64}
+								height={64}
+								className="kd-engine-badge-logo"
+							/>
+						)}
+						<div>
+							<p className="kd-engine-spotlight-name">
+								<EngineWordmark />
+							</p>
+							<div className="kd-engine-spotlight-pills">
+								<span className="kd-home2-status">Gen 3 Alpha</span>
+								<span>Gen 2 stable archive</span>
+							</div>
+						</div>
+					</div>
+
+					<p className="kd-engine-spotlight-copy">{project.description}</p>
+
+					<aside className="kd-engine-rebrand-note" role="note">
+						<span className="kd-engine-rebrand-label">Gen 3 note</span>
+						<p>
+							<EngineWordmark /> is rebranding to{" "}
+							<strong>
+								<EngineWordmark variant="gen3" />
+							</strong>{" "}
+							for Generation 3. Existing <EngineWordmark /> routes and Generation 2
+							archives remain intact.
+						</p>
+					</aside>
+
+					<div className="kd-engine-spotlight-actions">
+						<Link href={project.startHref} className="kd-home2-button-primary">
+							Start Gen 3 docs <span aria-hidden="true">↗</span>
+						</Link>
+						<Link
+							href={project.guideHref ?? "/nextjs-engine/docs/3/guides/getting-started"}
+							className="kd-home2-button-secondary"
+						>
+							Guides <span aria-hidden="true">↗</span>
+						</Link>
+						<Link href="/nextjs-engine/docs/2" className="kd-home2-card-source">
+							Gen 2 archive <span aria-hidden="true">↗</span>
+						</Link>
+					</div>
+				</div>
+
+				<div className="kd-engine-spotlight-tracks">
+					<div className="kd-engine-track-grid">
+						{engineLearningTracks.map((track) => (
+							<Link key={track.href} href={track.href} className="kd-engine-track-card">
+								<div className="kd-engine-track-top">
+									<span className="kd-home2-entry-number">{track.number}</span>
+									<span className="kd-home2-entry-arrow" aria-hidden="true">
+										↗
+									</span>
+								</div>
+								<h3>{track.title}</h3>
+								<p>{track.description}</p>
+							</Link>
+						))}
+					</div>
+
+					<div className="kd-engine-spotlight-bar">
+						<div className="kd-engine-nobg-lockup">
+							{logo && (
+								<span className="kd-engine-nobg-frame" aria-hidden="true">
+									<img
+										src={logo.nobg}
+										alt=""
+										width={28}
+										height={28}
+										className="kd-engine-nobg-logo"
+									/>
+								</span>
+							)}
+							<div className="kd-engine-nobg-meta">
+								<span>
+									<EngineWordmark variant="gen3" /> · branch <code>main-3</code>
+								</span>
+								<small>
+									{project.referenceCount} references · {project.guideCount} guides
+								</small>
+							</div>
+						</div>
+						<Link href={`/${project.id}`} className="kd-home2-card-primary">
+							Full index <span aria-hidden="true">→</span>
+						</Link>
+					</div>
+				</div>
+			</div>
+		</section>
+	);
+}
+
 /** Compact card for upcoming (NOT_EST) projects whose docs are not yet published. */
 function InPreparationCard({ project }: { project: LandingProject }) {
 	const accentStyle = { "--project-accent": project.accentColor } as CSSProperties;
@@ -121,7 +301,9 @@ function InPreparationCard({ project }: { project: LandingProject }) {
 			<div className="kd-home2-upcoming-copy">
 				<div className="kd-home2-upcoming-title">
 					<h3>
-						<Link href={`/${project.id}`}>{project.name}</Link>
+						<Link href={`/${project.id}`}>
+							<ProjectNameText projectId={project.id} name={project.name} />
+						</Link>
 					</h3>
 					<span className="kd-badge-notest">In preparation</span>
 				</div>
@@ -144,10 +326,13 @@ export default function LandingHero({ data }: { data: LandingSiteData }) {
 	const published = data.projects.filter((project) => project.established);
 	const upcoming = data.projects.filter((project) => !project.established);
 	const totalPages = published.reduce((sum, project) => sum + project.pageCount, 0);
-	const featured = published.find((project) => project.id === "nextjs-engine") ?? published[0];
+	const engineProject = published.find((project) => project.id === "nextjs-engine");
+	const featured = engineProject ?? published[0];
 	const firstGuideProject = published.find((project) => project.guideHref);
 	const featuredGuideHref =
 		featured?.guideHref ?? firstGuideProject?.guideHref ?? featured?.startHref ?? "#ecosystem";
+	const workbenchNumber = engineProject ? "03" : "02";
+	const libraryNumber = engineProject ? "04" : "03";
 
 	return (
 		<div className="kd-doc-home-root kd-home2-root">
@@ -157,23 +342,33 @@ export default function LandingHero({ data }: { data: LandingSiteData }) {
 				<section className="kd-home2-hero" aria-labelledby="kd-home2-title">
 					<div className="kd-home2-hero-copy">
 						<p className="kd-home2-eyebrow">
-							<span /> KASTRICK DOCS
+							<span className="kd-eyebrow-dot" aria-hidden="true" />
+							<span>
+								<KastrickWordmark /> DOCS
+							</span>
 						</p>
 						<h1 id="kd-home2-title">
-							Build with <em>Kastrick.</em>
+							Build with{" "}
+							<em>
+								<KastrickWordmark />.
+							</em>
 						</h1>
 						<p className="kd-home2-hero-lead">
-							References, guides, and versioned docs for every Kastrick project.
+							References, guides, and versioned docs for every <KastrickWordmark /> project.
 						</p>
 						<div className="kd-home2-hero-actions">
-							{featured && (
-								<Link href={featured.startHref} className="kd-home2-button-primary">
-									Start reading <span aria-hidden="true">↗</span>
-								</Link>
-							)}
-							<a href="#ecosystem" className="kd-home2-button-secondary">
+							<SmoothScrollButton
+								target={engineProject ? "#learn-nextjs-engine" : "#ecosystem"}
+								className="kd-home2-button-primary"
+							>
+								Start learning <span aria-hidden="true">↓</span>
+							</SmoothScrollButton>
+							<SmoothScrollButton
+								target="#ecosystem"
+								className="kd-home2-button-secondary"
+							>
 								Explore projects <span aria-hidden="true">↓</span>
-							</a>
+							</SmoothScrollButton>
 						</div>
 					</div>
 
@@ -212,6 +407,8 @@ export default function LandingHero({ data }: { data: LandingSiteData }) {
 					</div>
 				</section>
 
+				{engineProject && <LearnEngineSection project={engineProject} />}
+
 				{upcoming.length > 0 && (
 					<section
 						id="workbench"
@@ -220,7 +417,7 @@ export default function LandingHero({ data }: { data: LandingSiteData }) {
 					>
 						<div className="kd-home2-section-heading kd-home2-section-heading-compact">
 							<div>
-								<p className="kd-home2-section-kicker">02 / WORKBENCH</p>
+								<p className="kd-home2-section-kicker">{workbenchNumber} / WORKBENCH</p>
 								<h2 id="kd-home2-upcoming-title">In preparation</h2>
 							</div>
 							<p>Tracked projects whose documentation is still being written.</p>
@@ -236,7 +433,7 @@ export default function LandingHero({ data }: { data: LandingSiteData }) {
 				<section id="library" className="kd-home2-section" aria-labelledby="kd-home2-library-title">
 					<div className="kd-home2-section-heading">
 						<div>
-							<p className="kd-home2-section-kicker">03 / LIBRARY</p>
+							<p className="kd-home2-section-kicker">{libraryNumber} / LIBRARY</p>
 							<h2 id="kd-home2-library-title">Quick entry</h2>
 						</div>
 						<p>Jump straight into API references, task guides, or source code.</p>
@@ -294,7 +491,7 @@ export default function LandingHero({ data }: { data: LandingSiteData }) {
 					</p>
 					<div>
 						<a href="https://kastrick.vercel.app" target="_blank" rel="noopener noreferrer">
-							Kastrick ↗
+							<KastrickWordmark /> ↗
 						</a>
 						<a
 							href="https://github.com/Kate-alt-69/kastrick-docs"

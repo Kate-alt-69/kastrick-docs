@@ -16,6 +16,10 @@
 import Link from "next/link";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { useStorageConsent } from "@/components/StorageConsentProvider";
+import { claimSignal, matchesActiveBoundary, readClaimedSignals } from "@/lib/cacheManifest";
+
+const LazyBoundaryTerminal = React.lazy(() => import("@/components/GenerationOneEasterEgg"));
 
 export interface DocsProjectSummary {
 	id: string;
@@ -364,6 +368,43 @@ function createBladeTexture(label: string, colorHex: string, borderHex: string):
 }
 
 export default function DocsNotFoundScene({ projects }: DocsNotFoundSceneProps) {
+	const [matchedBoundary, setMatchedBoundary] = useState(false);
+	const [claimedSignals, setClaimedSignals] = useState<string[]>([]);
+	const [eggOneRevealed, setEggOneRevealed] = useState(false);
+	const stageRef = useRef<HTMLElement | null>(null);
+	const { requireConsent } = useStorageConsent();
+
+	useEffect(() => {
+		setClaimedSignals(readClaimedSignals());
+		if (typeof window !== "undefined" && matchesActiveBoundary(window.location.pathname)) {
+			setMatchedBoundary(true);
+		}
+	}, []);
+
+	// Reveal hidden "1" only if the visitor peels back / deletes foreground HTML in DevTools Inspect.
+	useEffect(() => {
+		if (matchedBoundary || !stageRef.current || typeof MutationObserver === "undefined") return;
+		const stage = stageRef.current;
+		const observer = new MutationObserver((mutations) => {
+			for (const mutation of mutations) {
+				for (const node of Array.from(mutation.removedNodes)) {
+					if (node instanceof HTMLElement) {
+						if (
+							node.classList.contains("kd-404-popup-wrap") ||
+							node.classList.contains("kd-404-popup") ||
+							node.classList.contains("kd-404-hud") ||
+							node.id === "kd-404-title"
+						) {
+							setEggOneRevealed(true);
+							return;
+						}
+					}
+				}
+			}
+		});
+		observer.observe(stage, { childList: true, subtree: true });
+		return () => observer.disconnect();
+	}, [matchedBoundary]);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
 	const replayRef = useRef<(() => void) | null>(null);
 
@@ -837,8 +878,23 @@ export default function DocsNotFoundScene({ projects }: DocsNotFoundSceneProps) 
 		replayRef.current?.();
 	}, []);
 
+	const eggOneClaimed = claimedSignals.includes("404");
+	const handleClaimEggOne = () => {
+		requireConsent("Easter Egg Progress", () => {
+			setClaimedSignals(claimSignal("404"));
+		});
+	};
+
+	if (matchedBoundary) {
+		return (
+			<React.Suspense fallback={null}>
+				<LazyBoundaryTerminal />
+			</React.Suspense>
+		);
+	}
+
 	return (
-		<section className="kd-404-stage" role="main" aria-labelledby="kd-404-title">
+		<section ref={stageRef} className="kd-404-stage" role="main" aria-labelledby="kd-404-title">
 			<style>{SCENE_CSS}</style>
 			<canvas ref={canvasRef} className="kd-404-webgl" aria-hidden="true" />
 			<div className="kd-404-vignette" aria-hidden="true" />
@@ -889,6 +945,18 @@ export default function DocsNotFoundScene({ projects }: DocsNotFoundSceneProps) 
 					</div>
 				</div>
 			</div>
+
+			{eggOneRevealed && (
+				<button
+					type="button"
+					className={"kd-hidden-egg-num" + (eggOneClaimed ? " is-claimed" : "")}
+					onClick={handleClaimEggOne}
+					disabled={eggOneClaimed}
+					aria-label="1"
+				>
+					1
+				</button>
+			)}
 		</section>
 	);
 }

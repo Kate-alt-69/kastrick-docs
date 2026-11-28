@@ -8,6 +8,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { EngineWordmark, KastrickWordmark } from "@/components/BrandText";
 import HeaderChainCanvas, { type HeaderIslandState } from "@/components/HeaderChainCanvas";
 import KastrickBrand from "@/components/KastrickBrand";
 import { useStorageConsent } from "@/components/StorageConsentProvider";
@@ -100,6 +101,9 @@ export default function LandingTopbar({ projects: _projects }: LandingTopbarProp
 
 				<nav className="kd-landing-nav kd-landing-bar-content" aria-label="Landing page sections">
 					<a href="#ecosystem">Ecosystem</a>
+					<a href="#learn-nextjs-engine">
+						<EngineWordmark />
+					</a>
 					<a href="#workbench">Workbench</a>
 					<a href="#library">Library</a>
 				</nav>
@@ -119,7 +123,9 @@ export default function LandingTopbar({ projects: _projects }: LandingTopbarProp
 						rel="noopener noreferrer"
 						className="kd-repo-link kd-landing-site-link"
 					>
-						Kastrick site ↗
+						<span>
+							<KastrickWordmark /> site ↗
+						</span>
 					</a>
 					<a
 						href="https://github.com/Kate-alt-69/kastrick-docs"

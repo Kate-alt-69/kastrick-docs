@@ -7,6 +7,7 @@ import { createComponent, createEngineComponentRegistry } from "@/engine";
 import DocsShell from "@/components/DocsShell";
 import GitHubMarkdown from "@/components/GitHubMarkdown";
 import LandingHero, { type LandingSiteData } from "@/components/LandingHero";
+import NotepadDock, { type NotepadDockProps } from "@/components/NotepadDock";
 import ProjectLanding from "@/components/ProjectLanding";
 import type { DocPageMeta, DocTrack, DocsManifest, ProjectRecord } from "@/lib/content";
 
@@ -144,6 +145,21 @@ export const KastrickGitHubMarkdownComponent = createComponent({
 	strictProps: false,
 });
 
+/** Official Next.js Engine Gen 3 custom component for the on-demand Notepad++ Pin & Notebook dock. */
+export const KastrickNotepadDockComponent = createComponent({
+	mode: "custom",
+	id: "kastrick-notepad-dock",
+	component: NotepadDock as unknown as React.ComponentType<Record<string, unknown>>,
+	props: {
+		activeTab: { type: "string", required: false, enum: ["pins", "notebook"] },
+		currentProjectId: { type: "string", required: false },
+		currentPageTitle: { type: "string", required: false },
+	},
+	strictProps: false,
+});
+
+export type { NotepadDockProps };
+
 /** Build a scoped EngineComponentRegistry containing Kastrick Docs custom nodes. */
 export function getDocsRegistry() {
 	const registry = createEngineComponentRegistry();
@@ -151,5 +167,6 @@ export function getDocsRegistry() {
 	registry.registerComponent("kastrick-landing", KastrickLandingComponent);
 	registry.registerComponent("kastrick-project-landing", KastrickProjectLandingComponent);
 	registry.registerComponent("kastrick-github-markdown", KastrickGitHubMarkdownComponent);
+	registry.registerComponent("kastrick-notepad-dock", KastrickNotepadDockComponent);
 	return registry;
 }

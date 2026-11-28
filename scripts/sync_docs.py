@@ -1109,6 +1109,55 @@ def write_offline_bundle(manifest: dict[str, Any], registry_revision: str) -> tu
 	return len(pages_bundle), len(compressed_bytes)
 
 
+def write_sitemap_and_robots(manifest: dict[str, Any]) -> int:
+	"""Write static SEO public/sitemap.xml and public/robots.txt (excluding hidden/utility routes)."""
+	origin = DOCS_CANONICAL_ORIGIN.rstrip("/")
+	lastmod = (manifest.get("generatedAt") or datetime.now(timezone.utc).isoformat())[:10]
+	urls: list[tuple[str, str, str]] = [(f"{origin}/", "1.0", "weekly")]
+
+	for project in manifest.get("projects", []):
+		project_id = project.get("id", "")
+		if not project_id:
+			continue
+		if project.get("established", False):
+			urls.append((f"{origin}/{project_id}", "0.9", "weekly"))
+			for page in project.get("pages", []):
+				slug = page.get("slug", "").strip("/")
+				if not slug or slug == "v1":
+					continue
+				urls.append((f"{origin}/{project_id}/{slug}", "0.8", "weekly"))
+
+	lines = [
+		'<?xml version="1.0" encoding="UTF-8"?>',
+		'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+	]
+	for loc, priority, freq in urls:
+		lines.append("	<url>")
+		lines.append(f"		<loc>{loc}</loc>")
+		lines.append(f"		<lastmod>{lastmod}</lastmod>")
+		lines.append(f"		<changefreq>{freq}</changefreq>")
+		lines.append(f"		<priority>{priority}</priority>")
+		lines.append("	</url>")
+	lines.append("</urlset>")
+
+	public_dir = REPO_ROOT / "public"
+	public_dir.mkdir(parents=True, exist_ok=True)
+	(public_dir / "sitemap.xml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+	robots = "\n".join([
+		"User-agent: *",
+		"Allow: /",
+		"Disallow: /nextjs-engine/v1",
+		"Disallow: /test-manim",
+		"Disallow: /share",
+		"",
+		f"Sitemap: {origin}/sitemap.xml",
+		"",
+	])
+	(public_dir / "robots.txt").write_text(robots, encoding="utf-8")
+	return len(urls)
+
+
 def main() -> int:
 	parser = argparse.ArgumentParser(
 		description="Fetch live per-build static Markdown docs structured by repo hierarchy."
@@ -1166,6 +1215,9 @@ def main() -> int:
 
 	offline_pages, offline_bytes = write_offline_bundle(manifest, registry_revision)
 	print(f"[sync_docs] Wrote compressed offline archive ({offline_pages} pages, {offline_bytes / 1024:.1f} KB gzip) to public/offline/kastrick-docs-bundle.json.gz.")
+
+	sitemap_count = write_sitemap_and_robots(manifest)
+	print(f"[sync_docs] Wrote public/sitemap.xml ({sitemap_count} URLs) and public/robots.txt.")
 	return 0
 
 
