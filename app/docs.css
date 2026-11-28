@@ -2127,6 +2127,12 @@ button {
 	letter-spacing: -0.055em;
 }
 
+/* Keep leading capitals full-size while the remaining brand letters use true small caps. */
+.kd-brand-small-caps {
+	font-variant-caps: small-caps;
+	font-feature-settings: "smcp" 1;
+}
+
 .kd-doc-brand-subtitle {
 	color: var(--kd-subtle);
 	font-family: "JetBrains Mono", monospace;
