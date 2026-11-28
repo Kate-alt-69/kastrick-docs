@@ -54,13 +54,13 @@ export default function KastrickBrand({
 				aria-hidden="true"
 			/>
 			<span className="kd-doc-brand-full">
-				<span className="kd-doc-brand-name">
+				<span className="kd-doc-brand-name kd-brand-small-caps">
 					Kastrick
 					{projectName && (
 						<>
 							{" "}
 							<span className="kd-doc-brand-cross" aria-hidden="true">×</span>{" "}
-							<span className="kd-doc-brand-project">{projectName}</span>
+							<span className="kd-doc-brand-project kd-brand-small-caps">{projectName}</span>
 						</>
 					)}
 				</span>
