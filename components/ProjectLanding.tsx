@@ -145,7 +145,7 @@ export default function ProjectLanding({ project }: ProjectLandingProps) {
 				<section className="kd-classic-project-hero" aria-labelledby="kd-project-title">
 					<div className="kd-classic-project-copy">
 						<p className="kd-classic-project-eyebrow">PROJECT DOCUMENTATION</p>
-						<h1 id="kd-project-title">{project.name}</h1>
+						<h1 id="kd-project-title" className={project.id === "nextjs-engine" ? "kd-project-title kd-brand-small-caps" : "kd-project-title"}>{project.name}</h1>
 						<p className="kd-classic-project-description">{project.description}</p>
 						<div className="kd-classic-project-tags">
 							<span className={`kd-classic-project-state ${isPending ? "is-pending" : ""}`}>{stateLabel}</span>
