@@ -160,7 +160,7 @@ export default function LandingHero({ data }: { data: LandingSiteData }) {
 							<span /> KASTRICK DOCS
 						</p>
 						<h1 id="kd-home2-title">
-							Build with <em>Kastrick.</em>
+							Build with <em className="kd-brand-small-caps">Kastrick.</em>
 						</h1>
 						<p className="kd-home2-hero-lead">
 							References, guides, and versioned docs for every Kastrick project.
